@@ -17,9 +17,18 @@ import {
 export default function Sidebar() {
   const { user, logOut } = useAuth();
   const navigate = useNavigate();
-  const onWorkspace = useMatch('/workspace/:id');
-  const onAssembly = useMatch('/assembly/:id');
-  const onPublishing = useMatch('/publishing/:id');
+  const onWorkspaceBase = useMatch('/workspace');
+  const onWorkspaceDoc = useMatch('/workspace/:id');
+  const onWorkspacePreview = useMatch('/workspace/:id/book-preview');
+  const onWorkspace = onWorkspaceBase || onWorkspaceDoc || onWorkspacePreview;
+
+  const onAssemblyBase = useMatch('/assembly');
+  const onAssemblyDoc = useMatch('/assembly/:id');
+  const onAssembly = onAssemblyBase || onAssemblyDoc;
+
+  const onPublishingBase = useMatch('/publishing');
+  const onPublishingDoc = useMatch('/publishing/:id');
+  const onPublishing = onPublishingBase || onPublishingDoc;
 
   const navItems = [
     { icon: LayoutGrid, path: '/', label: 'Dashboard', end: true },
@@ -29,32 +38,9 @@ export default function Sidebar() {
     { icon: ClipboardCheck, path: '/review', label: 'Review Queue', end: true },
   ];
 
-  const goToWorkspace = () => {
-    const lastId = localStorage.getItem('lastWorkspaceDocId');
-    if (lastId) {
-      navigate(`/workspace/${lastId}`);
-    } else {
-      navigate('/documents');
-    }
-  };
-
-  const goToAssembly = () => {
-    const lastId = localStorage.getItem('lastWorkspaceDocId');
-    if (lastId) {
-      navigate(`/assembly/${lastId}`);
-    } else {
-      navigate('/documents');
-    }
-  };
-
-  const goToPublishing = () => {
-    const lastId = localStorage.getItem('lastWorkspaceDocId');
-    if (lastId) {
-      navigate(`/publishing/${lastId}`);
-    } else {
-      navigate('/documents');
-    }
-  };
+  const goToWorkspace = () => navigate('/workspace');
+  const goToAssembly = () => navigate('/assembly');
+  const goToPublishing = () => navigate('/publishing');
 
   return (
     <>

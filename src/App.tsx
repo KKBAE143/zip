@@ -18,6 +18,7 @@ import ManuscriptWorkspace from './pages/ManuscriptWorkspace';
 import BookPreview from './pages/BookPreview';
 import FinalAssembly from './pages/FinalAssembly';
 import PublishingTools from './pages/PublishingTools';
+import DocumentSelectorPage from './pages/DocumentSelectorPage';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { FileText, LogIn } from 'lucide-react';
 
@@ -101,9 +102,12 @@ export default function App() {
                 <Route path="/documents/:id" element={<DocumentDetails />} />
                 <Route path="/documents/:id/preview" element={<DocumentPreview />} />
                 <Route path="/review" element={<ReviewQueue />} />
+                <Route path="/workspace" element={<DocumentSelectorPage destination="workspace" />} />
                 <Route path="/workspace/:documentId" element={<ManuscriptWorkspace />} />
                 <Route path="/workspace/:documentId/book-preview" element={<BookPreview />} />
+                <Route path="/assembly" element={<DocumentSelectorPage destination="assembly" />} />
                 <Route path="/assembly/:id" element={<FinalAssembly />} />
+                <Route path="/publishing" element={<DocumentSelectorPage destination="publishing" />} />
                 <Route path="/publishing/:id" element={<PublishingTools />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
