@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { CheckCircle, Download, FileText, Flag, Lock, RefreshCw } from 'lucide-react';
+import { BookOpen, CheckCircle, Download, FileText, Flag, Lock, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 
 import Header from '../components/Header';
 import DeleteProjectButton from '../components/DeleteProjectButton';
@@ -192,34 +192,44 @@ export default function DocumentDetails() {
               )}
             </div>
 
-            <div className="flex flex-wrap gap-3">
-              <button
-                onClick={() => navigate(`/config/${document.id}`)}
-                className="px-4 py-2 rounded-xl border border-gray-200 font-medium"
-              >
-                Edit Config
-              </button>
-              <DeleteProjectButton
-                documentId={document.id}
-                label="Delete Project"
-                onDeleted={() => navigate('/documents')}
-              />
-              <a href={absoluteUrl(`/api/v1/documents/${document.id}/source`)} className="px-4 py-2 rounded-xl bg-[#222222] text-white font-medium">
-                Download Source PDF
-              </a>
+            <div className="flex flex-wrap items-start gap-2 self-start">
               {document.status === 'completed' && (
                 <button
-                  onClick={() => navigate(`/workspace/${document.id}`)}
-                  className="px-4 py-2 rounded-xl bg-[#6A8776] text-white font-medium"
+                  onClick={() => {
+                    localStorage.setItem('lastWorkspaceDocId', document.id);
+                    navigate(`/workspace/${document.id}`);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#6A8776] text-white text-sm font-medium hover:bg-[#5a7666]"
                 >
-                  Open Workspace
+                  <BookOpen size={14} /> Open Workspace
                 </button>
               )}
               {document.merged_docx_available && (
-                <a href={absoluteUrl(`/api/v1/documents/${document.id}/merged/download`)} className="px-4 py-2 rounded-xl bg-[#6A8776] text-white font-medium">
-                  Download Merged DOCX
+                <a
+                  href={absoluteUrl(`/api/v1/documents/${document.id}/merged/download`)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#6A8776] text-white text-sm font-medium hover:bg-[#5a7666]"
+                >
+                  <Download size={14} /> Merged DOCX
                 </a>
               )}
+              <a
+                href={absoluteUrl(`/api/v1/documents/${document.id}/source`)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 text-sm font-medium hover:bg-gray-50"
+              >
+                <Download size={14} /> Source PDF
+              </a>
+              <button
+                onClick={() => navigate(`/config/${document.id}`)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 text-sm font-medium hover:bg-gray-50"
+              >
+                <Pencil size={14} /> Edit Config
+              </button>
+              <DeleteProjectButton
+                documentId={document.id}
+                label="Delete"
+                onDeleted={() => navigate('/documents')}
+                className="!px-3 !py-1.5 !text-sm !rounded-lg"
+              />
             </div>
           </div>
         </div>

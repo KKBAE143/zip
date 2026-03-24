@@ -1,9 +1,67 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { Info, Loader2, ChevronRight } from 'lucide-react';
 
 import BackendUnavailableNotice from '../components/BackendUnavailableNotice';
 import Header from '../components/Header';
 import { api, DocumentDetail, isBackendUnavailableError } from '../lib/api';
+
+function FieldHint({ text }: { text: string }) {
+  const [show, setShow] = useState(false);
+  return (
+    <span className="relative inline-flex ml-1.5 align-middle">
+      <button
+        type="button"
+        onMouseEnter={() => setShow(true)}
+        onMouseLeave={() => setShow(false)}
+        onFocus={() => setShow(true)}
+        onBlur={() => setShow(false)}
+        className="text-[#aaa] hover:text-[#6A8776] transition-colors"
+        tabIndex={-1}
+        aria-label="More information"
+      >
+        <Info size={14} />
+      </button>
+      {show && (
+        <span className="absolute z-50 bottom-6 left-1/2 -translate-x-1/2 w-56 bg-[#222] text-white text-xs rounded-xl px-3 py-2 shadow-lg leading-relaxed pointer-events-none">
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onChange(!checked)}
+      className="flex items-center gap-3 group text-left"
+    >
+      <span
+        className={`relative inline-flex w-10 h-6 rounded-full transition-colors duration-200 shrink-0 ${
+          checked ? 'bg-[#6A8776]' : 'bg-gray-200'
+        }`}
+      >
+        <span
+          className={`absolute top-1 left-1 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 ${
+            checked ? 'translate-x-4' : 'translate-x-0'
+          }`}
+        />
+      </span>
+      <span className="text-sm text-[#444] group-hover:text-[#222]">{label}</span>
+    </button>
+  );
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-4">
+      <h3 className="text-xs font-semibold text-[#888] uppercase tracking-wider">{title}</h3>
+      {children}
+    </div>
+  );
+}
 
 export default function Configuration() {
   const navigate = useNavigate();
@@ -14,6 +72,7 @@ export default function Configuration() {
   const [error, setError] = useState<string | null>(null);
   const [documents, setDocuments] = useState<Array<{ id: string; filename: string }>>([]);
   const [backendUnavailable, setBackendUnavailable] = useState(false);
+  const [cloneSource, setCloneSource] = useState('');
   const [config, setConfig] = useState({
     book_title: '',
     split_mode: 'pages',
@@ -45,10 +104,10 @@ export default function Configuration() {
       } catch (loadError) {
         if (isBackendUnavailableError(loadError)) {
           setBackendUnavailable(true);
-          setError('Failed to load project configuration because the backend API is unavailable.');
+          setError('Could not reach the server. Please try again in a moment.');
         } else {
           console.error(loadError);
-          setError('Failed to load project configuration.');
+          setError('Failed to load project settings.');
         }
       } finally {
         setLoading(false);
@@ -56,6 +115,29 @@ export default function Configuration() {
     };
     load();
   }, [id]);
+
+  const handleClone = async () => {
+    if (!cloneSource || !id) return;
+    try {
+      await api.cloneConfig(id, cloneSource);
+      const data = await api.getDocument(id);
+      setDocument(data);
+      if (data.config) {
+        setConfig({
+          book_title: data.config.book_title,
+          split_mode: data.config.split_mode,
+          pages_per_docx: data.config.pages_per_docx,
+          start_page: data.config.start_page,
+          end_page: data.config.end_page,
+          keep_page_markers: data.config.keep_page_markers,
+          generate_appendix_reference: data.config.generate_appendix_reference,
+        });
+      }
+    } catch (cloneError) {
+      console.error(cloneError);
+      setError('Failed to copy settings from the selected project.');
+    }
+  };
 
   const handleSubmit = async () => {
     if (!id) return;
@@ -68,184 +150,230 @@ export default function Configuration() {
     } catch (submitError) {
       if (isBackendUnavailableError(submitError)) {
         setBackendUnavailable(true);
-        setError('Failed to start processing because the backend API is unavailable.');
+        setError('Could not start processing — server is unavailable.');
       } else {
         console.error(submitError);
-        setError('Failed to start processing.');
+        setError('Something went wrong. Please try again.');
       }
     } finally {
       setSaving(false);
     }
   };
 
+  const isProcessing = document?.latest_job?.status === 'IN_PROGRESS';
+
   return (
     <main className="flex-1 flex flex-col h-full overflow-hidden">
-      <Header title="Pipeline Config" subtitle="Configure deterministic DOCX generation for this manuscript project." />
+      <Header title="Processing Setup" subtitle="Tell us how to split and clean your PDF into manuscript files." />
 
-      <div className="flex-1 overflow-y-auto pb-6 px-6 md:px-0 md:pr-2">
-        <div className="bg-white rounded-3xl p-8 shadow-sm max-w-4xl">
-          {backendUnavailable && <div className="mb-6"><BackendUnavailableNotice apiBaseUrl={api.baseUrl} /></div>}
+      <div className="flex-1 overflow-y-auto pb-8 px-6 md:px-0 md:pr-2">
+        <div className="max-w-2xl space-y-5">
+
+          {backendUnavailable && <BackendUnavailableNotice apiBaseUrl={api.baseUrl} />}
 
           {loading ? (
-            <div className="text-sm text-[#888888]">Loading configuration...</div>
+            <div className="bg-white rounded-3xl p-8 shadow-sm flex items-center gap-3 text-sm text-[#888]">
+              <Loader2 size={16} className="animate-spin" />
+              Loading your project settings…
+            </div>
           ) : (
-            <div className="space-y-6">
-              {error && <div className="p-4 rounded-xl bg-red-50 border border-red-100 text-sm text-red-700">{error}</div>}
-
-              <div>
-                <h2 className="text-2xl font-bold mb-2">{document?.filename}</h2>
-                <p className="text-sm text-[#888888]">{document?.page_count || 0} source pages detected.</p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <label className="block">
-                  <span className="text-sm font-medium text-gray-700">Project title</span>
-                  <input
-                    value={config.book_title}
-                    onChange={(event) => setConfig((prev) => ({ ...prev, book_title: event.target.value }))}
-                    className="mt-2 w-full px-4 py-3 rounded-xl border border-gray-200"
-                  />
-                </label>
-
-                <label className="block">
-                  <span className="text-sm font-medium text-gray-700">Split strategy</span>
-                  <select
-                    value={config.split_mode}
-                    onChange={(event) => setConfig((prev) => ({ ...prev, split_mode: event.target.value }))}
-                    className="mt-2 w-full px-4 py-3 rounded-xl border border-gray-200 bg-white"
-                  >
-                    <option value="pages">Pages per DOCX</option>
-                    <option value="hybrid">Hybrid</option>
-                    <option value="chapters">Chapter-aware</option>
-                  </select>
-                </label>
-
-                <label className="block">
-                  <span className="text-sm font-medium text-gray-700">Pages per DOCX</span>
-                  <input
-                    type="number"
-                    min={25}
-                    max={1000}
-                    value={config.pages_per_docx}
-                    onChange={(event) => setConfig((prev) => ({ ...prev, pages_per_docx: Number(event.target.value) || 200 }))}
-                    className="mt-2 w-full px-4 py-3 rounded-xl border border-gray-200"
-                  />
-                </label>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <label className="block">
-                    <span className="text-sm font-medium text-gray-700">Start page</span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={config.start_page}
-                      onChange={(event) => setConfig((prev) => ({ ...prev, start_page: Number(event.target.value) || 1 }))}
-                      className="mt-2 w-full px-4 py-3 rounded-xl border border-gray-200"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-sm font-medium text-gray-700">End page</span>
-                    <input
-                      type="number"
-                      min={config.start_page}
-                      value={config.end_page}
-                      onChange={(event) => setConfig((prev) => ({ ...prev, end_page: Number(event.target.value) || prev.end_page }))}
-                      className="mt-2 w-full px-4 py-3 rounded-xl border border-gray-200"
-                    />
-                  </label>
+            <>
+              {/* File info banner */}
+              <div className="bg-white rounded-3xl px-6 py-5 shadow-sm flex items-center gap-4">
+                <div className="w-10 h-10 rounded-xl bg-[#E8F0EB] text-[#6A8776] flex items-center justify-center shrink-0">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                </div>
+                <div>
+                  <p className="font-semibold text-[#222]">{document?.filename}</p>
+                  <p className="text-xs text-[#888] mt-0.5">
+                    {document?.page_count?.toLocaleString()} pages detected
+                  </p>
                 </div>
               </div>
 
-              <div className="space-y-3">
-                {documents.length > 0 && (
-                  <div>
-                    <span className="text-sm font-medium text-gray-700">Clone config from existing project</span>
-                    <div className="mt-2 flex gap-3">
-                      <select id="clone-source" className="flex-1 px-4 py-3 rounded-xl border border-gray-200 bg-white">
-                        <option value="">Select project</option>
-                        {documents.map((item) => (
-                          <option key={item.id} value={item.id}>{item.filename}</option>
-                        ))}
-                      </select>
-                      <button
-                        onClick={async () => {
-                          const select = document.getElementById('clone-source') as HTMLSelectElement | null;
-                          const sourceId = select?.value;
-                          if (!sourceId || !id) return;
-                          try {
-                            await api.cloneConfig(id, sourceId);
-                            const data = await api.getDocument(id);
-                            setDocument(data);
-                            if (data.config) {
-                              setConfig({
-                                book_title: data.config.book_title,
-                                split_mode: data.config.split_mode,
-                                pages_per_docx: data.config.pages_per_docx,
-                                start_page: data.config.start_page,
-                                end_page: data.config.end_page,
-                                keep_page_markers: data.config.keep_page_markers,
-                                generate_appendix_reference: data.config.generate_appendix_reference,
-                              });
-                            }
-                          } catch (cloneError) {
-                            console.error(cloneError);
-                            setError('Failed to clone configuration.');
-                          }
-                        }}
-                        className="px-4 py-3 rounded-xl border border-gray-200 font-medium hover:bg-gray-50"
-                      >
-                        Clone
-                      </button>
-                    </div>
-                  </div>
-                )}
+              {error && (
+                <div className="px-4 py-3 rounded-2xl bg-red-50 border border-red-100 text-sm text-red-700">
+                  {error}
+                </div>
+              )}
 
-                <label className="flex items-center gap-3 text-sm text-gray-700">
-                  <input
-                    type="checkbox"
-                    checked={config.keep_page_markers}
-                    onChange={(event) => setConfig((prev) => ({ ...prev, keep_page_markers: event.target.checked }))}
-                  />
-                  Keep source page markers in generated parts
-                </label>
-                <label className="flex items-center gap-3 text-sm text-gray-700">
-                  <input
-                    type="checkbox"
-                    checked={config.generate_appendix_reference}
-                    onChange={(event) => setConfig((prev) => ({ ...prev, generate_appendix_reference: event.target.checked }))}
-                  />
-                  Reserve appendix/reference extraction for later merge phases
-                </label>
-              </div>
-
-              {document?.latest_job?.status === 'IN_PROGRESS' && (
-                <div className="p-4 rounded-xl bg-blue-50 border border-blue-100 text-sm text-blue-700 flex items-center justify-between">
-                  <span>A processing job is already running for this document.</span>
-                  <button
-                    onClick={() => navigate(`/documents/${id}`)}
-                    className="ml-4 underline font-medium hover:text-blue-900"
-                  >
-                    View Progress
+              {isProcessing && (
+                <div className="px-4 py-3 rounded-2xl bg-blue-50 border border-blue-100 text-sm text-blue-700 flex items-center justify-between">
+                  <span>This document is already being processed.</span>
+                  <button onClick={() => navigate(`/documents/${id}`)} className="ml-4 underline font-medium hover:text-blue-900">
+                    View Progress →
                   </button>
                 </div>
               )}
 
-              <div className="flex justify-end gap-3 pt-4">
+              {/* Main settings card */}
+              <div className="bg-white rounded-3xl p-6 shadow-sm space-y-7">
+
+                <Section title="Manuscript identity">
+                  <div>
+                    <label className="block text-sm font-medium text-[#333] mb-1.5">
+                      Manuscript title
+                    </label>
+                    <input
+                      value={config.book_title}
+                      onChange={(e) => setConfig((prev) => ({ ...prev, book_title: e.target.value }))}
+                      placeholder="e.g. Clinical Nutrition Handbook"
+                      className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#6A8776]/30"
+                    />
+                    <p className="text-xs text-[#888] mt-1.5">This title appears on the cover page of your exported manuscript.</p>
+                  </div>
+                </Section>
+
+                <div className="border-t border-gray-100" />
+
+                <Section title="How to split your document">
+                  <div>
+                    <label className="block text-sm font-medium text-[#333] mb-1.5">
+                      Split method
+                      <FieldHint text="Choose how the pipeline divides your PDF into output files. 'By page count' is the safest choice for most documents." />
+                    </label>
+                    <select
+                      value={config.split_mode}
+                      onChange={(e) => setConfig((prev) => ({ ...prev, split_mode: e.target.value }))}
+                      className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#6A8776]/30"
+                    >
+                      <option value="pages">By page count — split every N pages</option>
+                      <option value="hybrid">Hybrid — page count with chapter awareness</option>
+                      <option value="chapters">By chapters — split at detected chapter headings</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-[#333] mb-1.5">
+                      Pages per output file
+                      <FieldHint text="Each DOCX file will contain this many source pages. 150–250 is recommended. Smaller numbers = more files but faster processing per chunk." />
+                    </label>
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="number"
+                        min={25}
+                        max={1000}
+                        value={config.pages_per_docx}
+                        onChange={(e) => setConfig((prev) => ({ ...prev, pages_per_docx: Number(e.target.value) || 200 }))}
+                        className="w-32 px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#6A8776]/30"
+                      />
+                      <span className="text-sm text-[#888]">pages per file</span>
+                    </div>
+                    <p className="text-xs text-[#888] mt-1.5">
+                      Your {document?.page_count?.toLocaleString()} page document will produce approximately{' '}
+                      <strong>{Math.ceil((config.end_page - config.start_page + 1) / config.pages_per_docx)}</strong> output files.
+                    </p>
+                  </div>
+                </Section>
+
+                <div className="border-t border-gray-100" />
+
+                <Section title="Page range — optional">
+                  <p className="text-xs text-[#888] -mt-2">Leave at defaults to process the full document. Change these only if you want to process a specific section.</p>
+                  <div className="flex gap-4">
+                    <div className="flex-1">
+                      <label className="block text-sm font-medium text-[#333] mb-1.5">
+                        First page to include
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={config.end_page}
+                        value={config.start_page}
+                        onChange={(e) => setConfig((prev) => ({ ...prev, start_page: Number(e.target.value) || 1 }))}
+                        className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#6A8776]/30"
+                      />
+                    </div>
+                    <div className="flex-1">
+                      <label className="block text-sm font-medium text-[#333] mb-1.5">
+                        Last page to include
+                      </label>
+                      <input
+                        type="number"
+                        min={config.start_page}
+                        max={document?.page_count || 99999}
+                        value={config.end_page}
+                        onChange={(e) => setConfig((prev) => ({ ...prev, end_page: Number(e.target.value) || prev.end_page }))}
+                        className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#6A8776]/30"
+                      />
+                    </div>
+                  </div>
+                </Section>
+
+                <div className="border-t border-gray-100" />
+
+                <Section title="Output options">
+                  <Toggle
+                    checked={config.keep_page_markers}
+                    onChange={(v) => setConfig((prev) => ({ ...prev, keep_page_markers: v }))}
+                    label="Include original page numbers in output files"
+                  />
+                  <p className="text-xs text-[#888] ml-[52px] -mt-2">
+                    Adds a small marker like [SOURCE PAGE 42] before each page's content. Useful for cross-referencing with the original PDF.
+                  </p>
+
+                  <Toggle
+                    checked={config.generate_appendix_reference}
+                    onChange={(v) => setConfig((prev) => ({ ...prev, generate_appendix_reference: v }))}
+                    label="Extract appendix and references as a separate section"
+                  />
+                  <p className="text-xs text-[#888] ml-[52px] -mt-2">
+                    Detected appendix and bibliography pages are pulled out into their own file, keeping the main manuscript clean.
+                  </p>
+                </Section>
+
+                {documents.length > 0 && (
+                  <>
+                    <div className="border-t border-gray-100" />
+                    <Section title="Copy settings from another project">
+                      <p className="text-xs text-[#888] -mt-2">Instantly apply the same settings you used on a previous project.</p>
+                      <div className="flex gap-2">
+                        <select
+                          value={cloneSource}
+                          onChange={(e) => setCloneSource(e.target.value)}
+                          className="flex-1 px-4 py-2.5 rounded-xl border border-gray-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#6A8776]/30"
+                        >
+                          <option value="">Choose a project…</option>
+                          {documents.map((item) => (
+                            <option key={item.id} value={item.id}>{item.filename}</option>
+                          ))}
+                        </select>
+                        <button
+                          onClick={handleClone}
+                          disabled={!cloneSource}
+                          className="px-4 py-2.5 rounded-xl border border-gray-200 text-sm font-medium hover:bg-gray-50 disabled:opacity-40"
+                        >
+                          Copy
+                        </button>
+                      </div>
+                    </Section>
+                  </>
+                )}
+              </div>
+
+              {/* Action buttons */}
+              <div className="flex justify-end gap-3 pb-2">
                 <button
                   onClick={() => navigate(`/documents/${id}`)}
-                  className="px-5 py-3 rounded-xl border border-gray-200 font-medium"
+                  className="px-5 py-2.5 rounded-xl border border-gray-200 text-sm font-medium hover:bg-gray-50"
                 >
                   Cancel
                 </button>
                 <button
                   onClick={handleSubmit}
-                  disabled={saving || document?.latest_job?.status === 'IN_PROGRESS'}
-                  className="px-5 py-3 rounded-xl bg-[#222222] text-white font-medium hover:bg-[#333] disabled:opacity-60"
+                  disabled={saving || isProcessing}
+                  className="px-6 py-2.5 rounded-xl bg-[#222222] text-white text-sm font-medium hover:bg-[#333] disabled:opacity-50 flex items-center gap-2"
                 >
-                  {saving ? 'Starting...' : document?.latest_job?.status === 'IN_PROGRESS' ? 'Already processing' : 'Start Processing'}
+                  {saving ? (
+                    <><Loader2 size={14} className="animate-spin" /> Starting…</>
+                  ) : isProcessing ? (
+                    'Already processing'
+                  ) : (
+                    <>Start Processing <ChevronRight size={14} /></>
+                  )}
                 </button>
               </div>
-            </div>
+            </>
           )}
         </div>
       </div>
