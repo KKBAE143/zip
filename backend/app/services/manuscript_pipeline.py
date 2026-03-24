@@ -35,7 +35,15 @@ ROOT_DIR = Path(settings.PROJECT_ROOT)
 if str(ROOT_DIR) not in sys.path:
     sys.path.append(str(ROOT_DIR))
 
-from pdf_to_clean_docx import PageRecord, build_docx_part, clean_page_text, write_manifest  # noqa: E402
+from pdf_to_clean_docx import (  # noqa: E402
+    PageRecord,
+    build_docx_part,
+    clean_page_text,
+    content_items_to_dict,
+    content_items_to_plain_text,
+    extract_page_rich,
+    write_manifest,
+)
 
 
 STAGES = [
@@ -265,14 +273,18 @@ def run_pipeline(document_id: str, job_id: str, db: Session) -> Dict[str, Any]:
 
         raw_lines = []
         cleaned_pages = []
+        rich_pages = []
         for source_page in range(chunk.page_start, chunk.page_end + 1):
             raw_text = pdf[source_page - 1].get_text("text")
             raw_lines.append(f"===== PAGE {source_page} =====\n{raw_text}")
+            items = extract_page_rich(pdf[source_page - 1])
+            plain = content_items_to_plain_text(items)
             cleaned = clean_page_text(raw_text)
-            keep = bool(cleaned.strip())
-            page_records.append(PageRecord(source_page=source_page, cleaned_char_count=len(cleaned), kept=keep))
+            keep = bool(plain.strip()) or bool(cleaned.strip())
+            page_records.append(PageRecord(source_page=source_page, cleaned_char_count=len(plain), kept=keep))
             if keep:
                 cleaned_pages.append((source_page, cleaned))
+                rich_pages.append((source_page, items))
 
         raw_path = chunks_dir / f"chunk_{chunk.chunk_index:04d}_raw.txt"
         raw_path.write_text("\n\n".join(raw_lines), encoding="utf-8")
@@ -298,6 +310,15 @@ def run_pipeline(document_id: str, job_id: str, db: Session) -> Dict[str, Any]:
         cleaned_path.write_text(cleaned_text, encoding="utf-8")
         chunk.cleaned_text_path = str(cleaned_path)
         register_artifact(db, document_id, ArtifactType.cleaned_text, f"Chunk {chunk.chunk_index} cleaned text", cleaned_path, chunk.id)
+
+        rich_data = [
+            {"page": page, "items": content_items_to_dict(items)}
+            for page, items in rich_pages
+        ]
+        rich_path = chunks_dir / f"chunk_{chunk.chunk_index:04d}_rich.json"
+        rich_path.write_text(json.dumps(rich_data, ensure_ascii=False, indent=2), encoding="utf-8")
+        register_artifact(db, document_id, ArtifactType.cleaned_text, f"Chunk {chunk.chunk_index} rich content JSON", rich_path, chunk.id)
+
         finish_chunk_stage_run(db, clean1_run, status=ChunkStageStatus.completed, message="Chunk text cleaned")
 
         chunk.current_stage = "clean_pass_2"
@@ -328,7 +349,7 @@ def run_pipeline(document_id: str, job_id: str, db: Session) -> Dict[str, Any]:
             document,
             job,
             outputs_dir,
-            cleaned_pages,
+            rich_pages if rich_pages else cleaned_pages,
             chunk.chunk_index,
             config.keep_page_markers,
         )
@@ -394,7 +415,7 @@ def _flush_part(
     document: Document,
     job: Job,
     outputs_dir: Path,
-    part_pages: list[tuple[int, str]],
+    part_pages: list[tuple[int, Any]],
     part_number: int,
     keep_page_markers: bool,
 ) -> ExportPart:

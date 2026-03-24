@@ -35,12 +35,16 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from dataclasses import asdict, dataclass
+import statistics
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import List, Tuple, cast
+from typing import Any, Dict, List, Optional, Tuple, cast
 
 import fitz  # PyMuPDF
 from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.styles.style import ParagraphStyle
 from docx.shared import Pt
 
@@ -287,6 +291,224 @@ class PageRecord:
     part_number: int | None = None
 
 
+@dataclass
+class SpanRun:
+    text: str
+    bold: bool
+    italic: bool
+
+
+@dataclass
+class LineItem:
+    runs: List[SpanRun]
+    item_type: str
+    font_size: float
+
+
+@dataclass
+class TableItem:
+    rows: List[List[str]]
+    item_type: str = "table"
+
+
+ContentItem = Any
+
+
+LIST_ITEM_RE = re.compile(
+    r"^\s*(?:"
+    r"[-\u2013\u2014\u2022\u25cf\u25aa\u25ab\u2023\u00b7]\s+"
+    r"|[a-zA-Z0-9]{1,3}[.)]\s+"
+    r"|\d{1,3}[.)]\s+"
+    r")"
+)
+
+CASE_HEADER_RE = re.compile(r'^"Case\s+\d+\s*-.*"\??\s*$', re.I)
+
+
+def _infer_item_type(line_text: str, font_size: float, body_size: float) -> str:
+    ratio = font_size / body_size if body_size > 0 else 1.0
+    if ratio >= 1.3 or font_size >= 14:
+        return "heading-1"
+    if ratio >= 1.1 or font_size >= 12:
+        return "heading-2"
+    if ratio >= 1.05 or font_size >= 11.5:
+        return "heading-3"
+    if LIST_ITEM_RE.match(line_text):
+        return "list-item"
+    return "body"
+
+
+def _line_should_drop(line_text: str) -> bool:
+    stripped = line_text.strip()
+    if not stripped:
+        return True
+    if should_drop_line(stripped):
+        return True
+    if CASE_HEADER_RE.match(stripped):
+        return True
+    return False
+
+
+def extract_page_rich(page: Any) -> List[ContentItem]:
+    table_rects: List[Tuple[float, float, float, float]] = []
+    table_positioned: List[Tuple[float, TableItem]] = []
+
+    try:
+        tables = page.find_tables()
+        for tbl in tables:
+            cells = tbl.extract()
+            if not cells:
+                continue
+            cleaned_rows: List[List[str]] = []
+            for row in cells:
+                cleaned_row: List[str] = []
+                for cell in row:
+                    cell_text = normalize_line(str(cell)) if cell is not None else ""
+                    if _line_should_drop(cell_text):
+                        cell_text = ""
+                    cleaned_row.append(cell_text)
+                cleaned_rows.append(cleaned_row)
+            bbox = tbl.bbox
+            rect: Tuple[float, float, float, float] = (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
+            table_rects.append(rect)
+            table_positioned.append((rect[1], TableItem(rows=cleaned_rows)))
+    except Exception:
+        pass
+
+    all_font_sizes: List[float] = []
+    try:
+        raw_dict = page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
+        for block in raw_dict.get("blocks", []):
+            if block.get("type") != 0:
+                continue
+            for line in block.get("lines", []):
+                for span in line.get("spans", []):
+                    sz = span.get("size", 11)
+                    text = span.get("text", "").strip()
+                    if text:
+                        all_font_sizes.append(sz)
+    except Exception:
+        pass
+
+    body_size: float = statistics.median(all_font_sizes) if all_font_sizes else 11.0
+
+    def _block_overlaps_table(block_rect: Tuple[float, float, float, float]) -> bool:
+        bx0, by0, bx1, by1 = block_rect
+        for t_rect in table_rects:
+            tx0, ty0, tx1, ty1 = t_rect
+            if bx0 < tx1 and bx1 > tx0 and by0 < ty1 and by1 > ty0:
+                return True
+        return False
+
+    positioned_items: List[Tuple[float, ContentItem]] = list(table_positioned)
+
+    try:
+        raw_dict = page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
+        for block in raw_dict.get("blocks", []):
+            if block.get("type") != 0:
+                continue
+            block_rect = block.get("bbox", (0.0, 0.0, 0.0, 0.0))
+            if _block_overlaps_table(block_rect):
+                continue
+            block_y = float(block_rect[1])
+            for line in block.get("lines", []):
+                line_bbox = line.get("bbox", (0.0, block_y, 0.0, 0.0))
+                line_y = float(line_bbox[1])
+
+                runs: List[SpanRun] = []
+                dominant_size: float = body_size
+                max_sz: float = 0.0
+
+                for span in line.get("spans", []):
+                    raw_text = span.get("text", "")
+                    cleaned = normalize_line(raw_text)
+                    if not cleaned:
+                        continue
+                    if should_drop_line(cleaned):
+                        continue
+                    sz = float(span.get("size", body_size))
+                    flags = int(span.get("flags", 0))
+                    bold = bool(flags & (1 << 4))
+                    italic = bool(flags & (1 << 1))
+                    runs.append(SpanRun(text=cleaned, bold=bold, italic=italic))
+                    if sz > max_sz:
+                        max_sz = sz
+                        dominant_size = sz
+
+                if not runs:
+                    continue
+
+                line_text = "".join(r.text for r in runs).strip()
+                if not line_text:
+                    continue
+                if CASE_HEADER_RE.match(line_text):
+                    continue
+
+                item_type = _infer_item_type(line_text, dominant_size, body_size)
+                positioned_items.append((line_y, LineItem(
+                    runs=runs,
+                    item_type=item_type,
+                    font_size=dominant_size,
+                )))
+    except Exception:
+        pass
+
+    positioned_items.sort(key=lambda x: x[0])
+    return [item for _, item in positioned_items]
+
+
+def content_items_to_plain_text(items: List[ContentItem]) -> str:
+    parts: List[str] = []
+    for item in items:
+        if isinstance(item, TableItem):
+            for row in item.rows:
+                row_text = " | ".join(cell for cell in row if cell)
+                if row_text:
+                    parts.append(row_text)
+        elif isinstance(item, LineItem):
+            line_text = "".join(r.text for r in item.runs).strip()
+            if line_text:
+                parts.append(line_text)
+    return "\n".join(parts)
+
+
+def content_items_to_dict(items: List[ContentItem]) -> List[Dict[str, Any]]:
+    result: List[Dict[str, Any]] = []
+    for item in items:
+        if isinstance(item, TableItem):
+            result.append({"item_type": "table", "rows": item.rows})
+        elif isinstance(item, LineItem):
+            result.append({
+                "item_type": item.item_type,
+                "font_size": item.font_size,
+                "runs": [
+                    {"text": r.text, "bold": r.bold, "italic": r.italic}
+                    for r in item.runs
+                ],
+            })
+    return result
+
+
+def content_items_from_dict(data: List[Dict[str, Any]]) -> List[ContentItem]:
+    result: List[ContentItem] = []
+    for d in data:
+        if d.get("item_type") == "table":
+            result.append(TableItem(rows=d["rows"]))
+        else:
+            runs = [
+                SpanRun(text=r.get("text", ""), bold=bool(r.get("bold", False)), italic=bool(r.get("italic", False)))
+                for r in d.get("runs", [])
+            ]
+            if not runs and d.get("text"):
+                runs = [SpanRun(text=d["text"], bold=bool(d.get("bold", False)), italic=bool(d.get("italic", False)))]
+            result.append(LineItem(
+                runs=runs,
+                item_type=d.get("item_type", "body"),
+                font_size=float(d.get("font_size", 11.0)),
+            ))
+    return result
+
+
 def normalize_line(line: str) -> str:
     line = line.replace("\u00a0", " ")
     line = line.replace("\u2018", "'")
@@ -392,9 +614,59 @@ def extract_pdf_text(pdf_path: Path, start_page: int, end_page: int) -> List[Tup
     return results
 
 
+def _add_table_borders(tbl: Any) -> None:
+    tbl_pr = tbl._tbl.tblPr
+    if tbl_pr is None:
+        tbl_pr = OxmlElement("w:tblPr")
+        tbl._tbl.insert(0, tbl_pr)
+    tbl_borders = OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        border_el = OxmlElement(f"w:{edge}")
+        border_el.set(qn("w:val"), "single")
+        border_el.set(qn("w:sz"), "4")
+        border_el.set(qn("w:space"), "0")
+        border_el.set(qn("w:color"), "000000")
+        tbl_borders.append(border_el)
+    tbl_pr.append(tbl_borders)
+
+
+def _write_rich_page(doc: Document, items: List[ContentItem]) -> None:
+    for item in items:
+        if isinstance(item, TableItem):
+            if not item.rows:
+                continue
+            num_cols = max(len(row) for row in item.rows)
+            if num_cols == 0:
+                continue
+            tbl = doc.add_table(rows=len(item.rows), cols=num_cols)
+            _add_table_borders(tbl)
+            for r_idx, row in enumerate(item.rows):
+                for c_idx, cell_text in enumerate(row):
+                    if c_idx < num_cols:
+                        tbl.cell(r_idx, c_idx).text = cell_text
+        elif isinstance(item, LineItem):
+            if not item.runs:
+                continue
+            itype = item.item_type
+            if itype == "heading-1":
+                p = doc.add_paragraph(style="Heading 1")
+            elif itype == "heading-2":
+                p = doc.add_paragraph(style="Heading 2")
+            elif itype == "heading-3":
+                p = doc.add_paragraph(style="Heading 3")
+            elif itype == "list-item":
+                p = doc.add_paragraph(style="List Bullet")
+            else:
+                p = doc.add_paragraph()
+            for span_run in item.runs:
+                r = p.add_run(span_run.text)
+                r.bold = span_run.bold
+                r.italic = span_run.italic
+
+
 def build_docx_part(
     part_number: int,
-    part_pages: List[Tuple[int, str]],
+    part_pages: List[Tuple[int, Any]],
     output_path: Path,
     keep_page_markers: bool = False,
 ) -> None:
@@ -411,30 +683,32 @@ def build_docx_part(
 
     doc.add_paragraph("")
 
-    for source_page, text in part_pages:
+    for source_page, page_content in part_pages:
         if keep_page_markers:
             p = doc.add_paragraph()
             r = p.add_run(f"[SOURCE PAGE {source_page}]")
             r.bold = True
 
-        for block in text.split("\n\n"):
-            block = block.strip()
-            if not block:
-                continue
+        if isinstance(page_content, list):
+            _write_rich_page(doc, page_content)
+        else:
+            text = page_content
+            for block in text.split("\n\n"):
+                block = block.strip()
+                if not block:
+                    continue
 
-            lines = block.splitlines()
+                lines = block.splitlines()
 
-            if len(lines) == 1 and is_heading(lines[0]):
-                p = doc.add_paragraph()
-                r = p.add_run(lines[0])
-                r.bold = True
-                r.font.size = Pt(12)
-            else:
-                if sum(1 for ln in lines if "|" in ln) >= 1:
-                    p = doc.add_paragraph()
-                    p.add_run("\n".join(lines))
+                if len(lines) == 1 and is_heading(lines[0]):
+                    p = doc.add_paragraph(style="Heading 1")
+                    p.add_run(lines[0])
                 else:
-                    doc.add_paragraph(" ".join(lines))
+                    if sum(1 for ln in lines if "|" in ln) >= 1:
+                        p = doc.add_paragraph()
+                        p.add_run("\n".join(lines))
+                    else:
+                        doc.add_paragraph(" ".join(lines))
 
         doc.add_page_break()
 
