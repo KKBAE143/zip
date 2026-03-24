@@ -1,7 +1,13 @@
+import os
+import shutil
+import subprocess
+import tempfile
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -20,6 +26,7 @@ from app.models.document import (
     UserEditAction,
 )
 from app.services.manuscript_assembler import assemble_manuscript, create_export_profile_defaults
+from app.services.docx_exporter import export_manuscript_docx
 
 router = APIRouter(tags=["manuscript"])
 
@@ -50,10 +57,24 @@ class ExportProfileUpdate(BaseModel):
     margin_right_cm: Optional[float] = None
     heading_mapping: Optional[Dict[str, str]] = None
     book_title: Optional[str] = None
+    subtitle: Optional[str] = None
     author: Optional[str] = None
+    institution: Optional[str] = None
     copyright_text: Optional[str] = None
+    disclaimer: Optional[str] = None
     dedication: Optional[str] = None
+    preface: Optional[str] = None
+    acknowledgements: Optional[str] = None
     include_toc: Optional[bool] = None
+    toc_heading_levels: Optional[int] = None
+    page_number_start: Optional[int] = None
+    page_number_format: Optional[str] = None
+    front_matter_sections: Optional[Dict[str, bool]] = None
+
+
+class ExportRequest(BaseModel):
+    format: str = "docx"
+    section_order: Optional[List[str]] = None
 
 
 def _section_version_dict(v: SectionVersion) -> Dict[str, Any]:
@@ -125,10 +146,19 @@ def _profile_dict(profile: ExportProfile) -> Dict[str, Any]:
         "margin_right_cm": profile.margin_right_cm,
         "heading_mapping": profile.heading_mapping,
         "book_title": profile.book_title,
+        "subtitle": profile.subtitle,
         "author": profile.author,
+        "institution": profile.institution,
         "copyright_text": profile.copyright_text,
+        "disclaimer": profile.disclaimer,
         "dedication": profile.dedication,
+        "preface": profile.preface,
+        "acknowledgements": profile.acknowledgements,
         "include_toc": profile.include_toc,
+        "toc_heading_levels": profile.toc_heading_levels,
+        "page_number_start": profile.page_number_start,
+        "page_number_format": profile.page_number_format,
+        "front_matter_sections": profile.front_matter_sections,
         "created_at": profile.created_at,
         "updated_at": profile.updated_at,
     }
@@ -475,3 +505,93 @@ def update_export_profile(document_id: str, request: ExportProfileUpdate, db: Se
     db.commit()
     db.refresh(profile)
     return _profile_dict(profile)
+
+
+@router.post("/api/v1/documents/{document_id}/assemble-sections")
+def reorder_sections(document_id: str, request: ExportRequest, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    draft = (
+        db.query(ManuscriptDraft)
+        .filter(ManuscriptDraft.document_id == document_id)
+        .order_by(ManuscriptDraft.created_at.desc())
+        .first()
+    )
+    if not draft:
+        raise HTTPException(status_code=404, detail="No draft found for this document.")
+
+    if request.section_order:
+        sections = {s.id: s for s in draft.sections}
+        for i, section_id in enumerate(request.section_order):
+            if section_id in sections:
+                sections[section_id].section_order = i + 1
+                sections[section_id].updated_at = datetime.utcnow()
+        db.commit()
+
+    db.refresh(draft)
+    return _draft_dict(draft, include_sections=True)
+
+
+@router.post("/api/v1/documents/{document_id}/export")
+def export_document(document_id: str, request: ExportRequest, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    draft = (
+        db.query(ManuscriptDraft)
+        .filter(ManuscriptDraft.document_id == document_id)
+        .order_by(ManuscriptDraft.created_at.desc())
+        .first()
+    )
+    if not draft:
+        raise HTTPException(status_code=404, detail="No draft found for this document.")
+
+    profile = db.query(ExportProfile).filter(ExportProfile.document_id == document_id).first()
+    if not profile:
+        from app.models.document import DocumentConfig
+        config = db.query(DocumentConfig).filter(DocumentConfig.document_id == document_id).first()
+        profile = create_export_profile_defaults(db, document, config)
+
+    try:
+        docx_path = export_manuscript_docx(document, draft, profile, request.section_order)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Export failed: {exc}")
+
+    if request.format == "pdf":
+        libreoffice_bin = shutil.which("libreoffice") or shutil.which("soffice")
+        if not libreoffice_bin:
+            raise HTTPException(
+                status_code=422,
+                detail="PDF export requires LibreOffice to be installed on the server. Please export as DOCX instead."
+            )
+        pdf_dir = Path(docx_path).parent
+        try:
+            result = subprocess.run(
+                [libreoffice_bin, "--headless", "--convert-to", "pdf", "--outdir", str(pdf_dir), str(docx_path)],
+                capture_output=True, text=True, timeout=120
+            )
+            if result.returncode != 0:
+                raise HTTPException(status_code=500, detail=f"LibreOffice conversion failed: {result.stderr}")
+        except subprocess.TimeoutExpired:
+            raise HTTPException(status_code=500, detail="PDF conversion timed out.")
+
+        pdf_path = pdf_dir / (Path(docx_path).stem + ".pdf")
+        if not pdf_path.exists():
+            raise HTTPException(status_code=500, detail="PDF file not found after conversion.")
+
+        safe_filename = (profile.book_title or document.filename).replace(" ", "_") + ".pdf"
+        return FileResponse(
+            path=str(pdf_path),
+            media_type="application/pdf",
+            filename=safe_filename,
+        )
+
+    safe_filename = (profile.book_title or document.filename).replace(" ", "_") + ".docx"
+    return FileResponse(
+        path=str(docx_path),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename=safe_filename,
+    )

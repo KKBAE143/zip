@@ -11,6 +11,8 @@ import {
   RotateCcw,
   Eye,
   ClipboardCheck,
+  Library,
+  Wrench,
 } from 'lucide-react';
 
 import Header from '../components/Header';
@@ -305,16 +307,28 @@ export default function ManuscriptWorkspace() {
               {splitMode ? 'Single' : 'Split View'}
             </button>
             <button
-              onClick={() => navigate(`/documents/${docId}/preview`)}
+              onClick={() => navigate(`/workspace/${docId}/book-preview`)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-gray-100 hover:bg-gray-200 transition-colors"
             >
-              <Eye size={13} /> Preview
+              <Eye size={13} /> Preview as Book
             </button>
             <button
               onClick={() => setAssembleOpen(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#6A8776] text-white hover:bg-[#5a7366] transition-colors"
             >
               Assemble Draft
+            </button>
+            <button
+              onClick={() => navigate(`/assembly/${docId}`)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-gray-100 hover:bg-gray-200 transition-colors"
+            >
+              <Library size={13} /> Assembly
+            </button>
+            <button
+              onClick={() => navigate(`/publishing/${docId}`)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#222222] text-white hover:bg-[#333] transition-colors"
+            >
+              <Wrench size={13} /> Publishing
             </button>
           </div>
 

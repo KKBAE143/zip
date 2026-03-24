@@ -353,13 +353,45 @@ export interface ManuscriptSection {
   draft_id: string;
   position: number;
   heading?: string | null;
+  title?: string | null;
   content: string;
   status: SectionStatus;
+  review_status?: string | null;
+  section_type?: string | null;
+  section_order?: number;
   is_appendix: boolean;
   break_before?: BreakType | null;
   source_chunk_text?: string | null;
+  current_content?: string | null;
   current_version_number?: number;
   versions?: SectionVersion[];
+}
+
+export interface ExportProfile {
+  id: string;
+  document_id: string;
+  page_size: string;
+  margin_top_cm: number;
+  margin_bottom_cm: number;
+  margin_left_cm: number;
+  margin_right_cm: number;
+  heading_mapping?: Record<string, string> | null;
+  book_title?: string | null;
+  subtitle?: string | null;
+  author?: string | null;
+  institution?: string | null;
+  copyright_text?: string | null;
+  disclaimer?: string | null;
+  dedication?: string | null;
+  preface?: string | null;
+  acknowledgements?: string | null;
+  include_toc: boolean;
+  toc_heading_levels: number;
+  page_number_start: number;
+  page_number_format: string;
+  front_matter_sections?: Record<string, boolean> | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export const draftApi = {
@@ -399,4 +431,41 @@ export const draftApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode }),
     }),
+
+  reorderSections: (documentId: string, sectionOrder: string[]) =>
+    request<ManuscriptDraft>(`/api/v1/documents/${documentId}/assemble-sections`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ section_order: sectionOrder }),
+    }),
+
+  getExportProfile: (documentId: string) =>
+    request<ExportProfile>(`/api/v1/documents/${documentId}/export-profile`),
+
+  updateExportProfile: (documentId: string, data: Partial<ExportProfile>) =>
+    request<ExportProfile>(`/api/v1/documents/${documentId}/export-profile`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }),
+
+  exportDocx: (documentId: string, sectionOrder?: string[]) => {
+    const body: Record<string, unknown> = { format: 'docx' };
+    if (sectionOrder) body.section_order = sectionOrder;
+    return fetch(`${API_BASE}/api/v1/documents/${documentId}/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  },
+
+  exportPdf: (documentId: string, sectionOrder?: string[]) => {
+    const body: Record<string, unknown> = { format: 'pdf' };
+    if (sectionOrder) body.section_order = sectionOrder;
+    return fetch(`${API_BASE}/api/v1/documents/${documentId}/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  },
 };

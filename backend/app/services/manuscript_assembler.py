@@ -398,10 +398,19 @@ def create_export_profile_defaults(db: Session, document: Document, config: Opti
             "H3": "Heading 3",
         },
         book_title=title,
+        subtitle=None,
         author=None,
+        institution=None,
         copyright_text=None,
+        disclaimer=None,
         dedication=None,
+        preface=None,
+        acknowledgements=None,
         include_toc=True,
+        toc_heading_levels=2,
+        page_number_start=1,
+        page_number_format="arabic",
+        front_matter_sections={"copyright": True, "disclaimer": False, "dedication": False, "preface": False, "acknowledgements": False},
     )
     db.add(profile)
     db.commit()

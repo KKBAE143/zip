@@ -9,13 +9,17 @@ import {
   FileUp,
   Download,
   BookOpen,
-  ClipboardCheck
+  ClipboardCheck,
+  Library,
+  Wrench,
 } from 'lucide-react';
 
 export default function Sidebar() {
   const { user, logOut } = useAuth();
   const navigate = useNavigate();
   const onWorkspace = useMatch('/workspace/:id');
+  const onAssembly = useMatch('/assembly/:id');
+  const onPublishing = useMatch('/publishing/:id');
 
   const navItems = [
     { icon: LayoutGrid, path: '/', label: 'Dashboard', end: true },
@@ -29,6 +33,24 @@ export default function Sidebar() {
     const lastId = localStorage.getItem('lastWorkspaceDocId');
     if (lastId) {
       navigate(`/workspace/${lastId}`);
+    } else {
+      navigate('/documents');
+    }
+  };
+
+  const goToAssembly = () => {
+    const lastId = localStorage.getItem('lastWorkspaceDocId');
+    if (lastId) {
+      navigate(`/assembly/${lastId}`);
+    } else {
+      navigate('/documents');
+    }
+  };
+
+  const goToPublishing = () => {
+    const lastId = localStorage.getItem('lastWorkspaceDocId');
+    if (lastId) {
+      navigate(`/publishing/${lastId}`);
     } else {
       navigate('/documents');
     }
@@ -70,6 +92,28 @@ export default function Sidebar() {
               title="Workspace"
             >
               <BookOpen size={20} />
+            </button>
+            <button
+              onClick={goToAssembly}
+              className={`w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 ${
+                onAssembly
+                  ? 'bg-[#222222] text-white shadow-md'
+                  : 'text-[#888888] hover:bg-gray-100'
+              }`}
+              title="Assembly"
+            >
+              <Library size={20} />
+            </button>
+            <button
+              onClick={goToPublishing}
+              className={`w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 ${
+                onPublishing
+                  ? 'bg-[#222222] text-white shadow-md'
+                  : 'text-[#888888] hover:bg-gray-100'
+              }`}
+              title="Publishing Tools"
+            >
+              <Wrench size={20} />
             </button>
           </nav>
         </div>
@@ -118,7 +162,25 @@ export default function Sidebar() {
           <BookOpen size={24} className="mb-1" />
           <span className="text-[10px] font-medium">Workspace</span>
         </button>
-        <button 
+        <button
+          onClick={goToAssembly}
+          className={`flex flex-col items-center justify-center w-16 h-16 rounded-xl transition-all duration-200 ${
+            onAssembly ? 'text-[#222222]' : 'text-[#888888] hover:text-[#222222]'
+          }`}
+        >
+          <Library size={24} className="mb-1" />
+          <span className="text-[10px] font-medium">Assembly</span>
+        </button>
+        <button
+          onClick={goToPublishing}
+          className={`flex flex-col items-center justify-center w-16 h-16 rounded-xl transition-all duration-200 ${
+            onPublishing ? 'text-[#222222]' : 'text-[#888888] hover:text-[#222222]'
+          }`}
+        >
+          <Wrench size={24} className="mb-1" />
+          <span className="text-[10px] font-medium">Publish</span>
+        </button>
+        <button
           onClick={logOut}
           className="flex flex-col items-center justify-center w-16 h-16 rounded-xl text-[#888888] hover:text-[#222222] transition-all duration-200"
         >
