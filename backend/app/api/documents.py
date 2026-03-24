@@ -24,7 +24,7 @@ from app.schemas.document import (
     MergeRequest,
     MergeResponse,
 )
-from app.services.manuscript_pipeline import build_manifest_summary, build_system_health, inspect_pdf, merge_document_parts, rerun_chunk, validate_merge
+from app.services.manuscript_pipeline import build_manifest_summary, build_system_health, inspect_pdf, merge_document_parts, validate_merge
 
 router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
 
@@ -142,20 +142,19 @@ def process_document(document_id: str, config: DocumentConfigCreate, db: Session
     db.commit()
     db.refresh(job)
 
-    try:
-        from app.tasks.orchestrator import start_document_pipeline
+    from app.core.thread_runner import submit_pipeline_job
 
-        celery_task = start_document_pipeline.delay(document_id, job.id)
-        job.celery_task_id = celery_task.id
-        document.status = DocumentStatus.processing
-        db.commit()
-    except Exception as exc:
+    submitted = submit_pipeline_job(document_id, job.id)
+    if not submitted:
         job.status = JobStatus.failed
-        job.error_log = str(exc)
+        job.error_log = "A pipeline job for this document is already running"
         document.status = DocumentStatus.failed
-        document.error_log = str(exc)
+        document.error_log = "A pipeline job for this document is already running"
         db.commit()
-        raise HTTPException(status_code=500, detail=f"Failed to queue task: {exc}") from exc
+        raise HTTPException(status_code=409, detail="A pipeline job for this document is already running")
+
+    document.status = DocumentStatus.processing
+    db.commit()
 
     return {"message": "Processing started", "job_id": job.id, "document_id": document_id}
 
@@ -381,22 +380,29 @@ def download_artifact(artifact_id: str, db: Session = Depends(get_db)):
 
 @router.post("/{document_id}/chunks/{chunk_id}/rerun")
 def rerun_document_chunk(document_id: str, chunk_id: str, db: Session = Depends(get_db)):
-    try:
-        return rerun_chunk(document_id, chunk_id, db)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to rerun chunk: {exc}") from exc
+    from app.models.document import Chunk
+    from app.core.thread_runner import submit_rerun_chunk_job
+
+    chunk = db.query(Chunk).filter(Chunk.id == chunk_id, Chunk.document_id == document_id).first()
+    if not chunk:
+        raise HTTPException(status_code=404, detail="Chunk not found.")
+    submit_rerun_chunk_job(document_id, chunk_id)
+    return {"message": "Rerun queued", "chunk_id": chunk_id, "document_id": document_id}
 
 
 @router.post("/{document_id}/chunks/rerun")
 def rerun_document_chunks(document_id: str, payload: ChunkRerunRequest, db: Session = Depends(get_db)):
+    from app.models.document import Chunk
+    from app.core.thread_runner import submit_rerun_chunk_job
+
     results = []
     for chunk_id in payload.chunk_ids:
-      try:
-        results.append(rerun_chunk(document_id, chunk_id, db, payload.stage_key))
-      except Exception as exc:
-        results.append({"status": "failed", "chunk_id": chunk_id, "error": str(exc)})
+        chunk = db.query(Chunk).filter(Chunk.id == chunk_id, Chunk.document_id == document_id).first()
+        if not chunk:
+            results.append({"status": "not_found", "chunk_id": chunk_id})
+            continue
+        submit_rerun_chunk_job(document_id, chunk_id, payload.stage_key)
+        results.append({"status": "queued", "chunk_id": chunk_id})
     return {"items": results, "stage_key": payload.stage_key}
 
 

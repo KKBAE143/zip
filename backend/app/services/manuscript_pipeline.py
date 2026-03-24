@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -572,7 +573,7 @@ def rerun_chunk(document_id: str, chunk_id: str, db: Session, stage_key: str = "
             db.add(
                 ExportPart(
                     document_id=document.id,
-                    job_id=document.jobs[0].id if document.jobs else generate_uuid(),
+                    job_id=document.jobs[0].id if document.jobs else str(uuid.uuid4()),
                     part_number=chunk.chunk_index,
                     page_start=cleaned_pages[0][0] if cleaned_pages else chunk.page_start,
                     page_end=cleaned_pages[-1][0] if cleaned_pages else chunk.page_end,
