@@ -25,11 +25,11 @@ A full-stack PDF-to-DOCX manuscript conversion platform with AI-powered text cle
 ├── backend/
 │   ├── app/
 │   │   ├── main.py         # FastAPI app entry point
-│   │   ├── api/            # API routes (documents.py)
+│   │   ├── api/            # API routes (documents.py, manuscript.py)
 │   │   ├── core/           # Config, database, celery
-│   │   ├── models/         # SQLAlchemy models
+│   │   ├── models/         # SQLAlchemy models (document.py + manuscript models)
 │   │   ├── schemas/        # Pydantic schemas
-│   │   ├── services/       # manuscript_pipeline.py (core logic)
+│   │   ├── services/       # manuscript_pipeline.py, manuscript_assembler.py
 │   │   └── tasks/          # Celery task orchestration
 │   ├── storage/            # Uploads, outputs, SQLite/Postgres DB
 │   └── start.sh            # Backend start script

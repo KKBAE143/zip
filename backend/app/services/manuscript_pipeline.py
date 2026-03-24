@@ -383,6 +383,10 @@ def run_pipeline(document_id: str, job_id: str, db: Session) -> Dict[str, Any]:
     register_artifact(db, document_id, ArtifactType.manifest, "Manifest JSON", manifest_path)
     if appendix_path is not None:
         register_artifact(db, document_id, ArtifactType.appendix, "Appendix Reference", appendix_path)
+
+    from app.services.manuscript_assembler import create_export_profile_defaults
+    create_export_profile_defaults(db, document, config)
+
     document.status = DocumentStatus.merge_ready
     document.error_log = None
     job.status = JobStatus.completed

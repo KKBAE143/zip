@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, Column, DateTime, Enum, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, Enum, Float, ForeignKey, Integer, JSON, String, Text
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
@@ -102,6 +102,8 @@ class Document(Base):
     artifacts = relationship("Artifact", back_populates="document", cascade="all, delete-orphan", order_by="Artifact.created_at.asc()")
     events = relationship("ProjectEventLog", back_populates="document", cascade="all, delete-orphan", order_by="ProjectEventLog.created_at.asc()")
     merge_jobs = relationship("MergeJob", back_populates="document", cascade="all, delete-orphan", order_by="MergeJob.created_at.desc()")
+    manuscript_drafts = relationship("ManuscriptDraft", back_populates="document", cascade="all, delete-orphan", order_by="ManuscriptDraft.created_at.desc()")
+    export_profile = relationship("ExportProfile", back_populates="document", uselist=False, cascade="all, delete-orphan")
 
 
 class DocumentConfig(Base):
@@ -249,3 +251,141 @@ class ChunkStageRun(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     chunk = relationship("Chunk", back_populates="stage_runs")
+
+
+class AssemblyMode(str, enum.Enum):
+    raw_merge = "RAW_MERGE"
+    structured = "STRUCTURED"
+    publication_ready = "PUBLICATION_READY"
+
+
+class ReviewStatus(str, enum.Enum):
+    pending = "PENDING"
+    reviewed = "REVIEWED"
+    approved = "APPROVED"
+    locked = "LOCKED"
+
+
+class ApprovalStatus(str, enum.Enum):
+    pending = "PENDING"
+    reviewed = "REVIEWED"
+    approved = "APPROVED"
+    locked = "LOCKED"
+
+
+class DraftStatus(str, enum.Enum):
+    assembling = "ASSEMBLING"
+    ready = "READY"
+    failed = "FAILED"
+
+
+class ManuscriptDraft(Base):
+    __tablename__ = "manuscript_drafts"
+
+    id = Column(String, primary_key=True, default=generate_uuid)
+    document_id = Column(String, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True)
+    assembly_mode = Column(Enum(AssemblyMode), nullable=False, default=AssemblyMode.structured)
+    status = Column(Enum(DraftStatus), nullable=False, default=DraftStatus.assembling)
+    error_log = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    document = relationship("Document", back_populates="manuscript_drafts")
+    sections = relationship("ManuscriptSection", back_populates="draft", cascade="all, delete-orphan", order_by="ManuscriptSection.section_order.asc()")
+
+
+class ManuscriptSection(Base):
+    __tablename__ = "manuscript_sections"
+
+    id = Column(String, primary_key=True, default=generate_uuid)
+    draft_id = Column(String, ForeignKey("manuscript_drafts.id", ondelete="CASCADE"), nullable=False, index=True)
+    chunk_id = Column(String, ForeignKey("chunks.id", ondelete="SET NULL"), nullable=True, index=True)
+    part_id = Column(String, ForeignKey("export_parts.id", ondelete="SET NULL"), nullable=True, index=True)
+    section_order = Column(Integer, nullable=False)
+    section_type = Column(String, default="body", nullable=False)
+    title = Column(String, nullable=True)
+    review_status = Column(Enum(ReviewStatus), default=ReviewStatus.pending, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    draft = relationship("ManuscriptDraft", back_populates="sections")
+    versions = relationship("SectionVersion", back_populates="section", cascade="all, delete-orphan", order_by="SectionVersion.version_number.asc()")
+
+    @property
+    def current_version(self):
+        if not self.versions:
+            return None
+        edited = [v for v in self.versions if v.is_edited]
+        if edited:
+            return max(edited, key=lambda v: v.version_number)
+        return max(self.versions, key=lambda v: v.version_number)
+
+
+class SectionVersion(Base):
+    __tablename__ = "section_versions"
+
+    id = Column(String, primary_key=True, default=generate_uuid)
+    section_id = Column(String, ForeignKey("manuscript_sections.id", ondelete="CASCADE"), nullable=False, index=True)
+    version_number = Column(Integer, nullable=False, default=1)
+    content = Column(Text, nullable=False)
+    is_edited = Column(Boolean, default=False, nullable=False)
+    edit_note = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    section = relationship("ManuscriptSection", back_populates="versions")
+
+
+class UserEditAction(Base):
+    __tablename__ = "user_edit_actions"
+
+    id = Column(String, primary_key=True, default=generate_uuid)
+    section_id = Column(String, ForeignKey("manuscript_sections.id", ondelete="CASCADE"), nullable=False, index=True)
+    version_id = Column(String, ForeignKey("section_versions.id", ondelete="SET NULL"), nullable=True)
+    action_type = Column(String, nullable=False)
+    previous_content = Column(Text, nullable=True)
+    new_content = Column(Text, nullable=True)
+    note = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ChapterBoundary(Base):
+    __tablename__ = "chapter_boundaries"
+
+    id = Column(String, primary_key=True, default=generate_uuid)
+    draft_id = Column(String, ForeignKey("manuscript_drafts.id", ondelete="CASCADE"), nullable=False, index=True)
+    section_id = Column(String, ForeignKey("manuscript_sections.id", ondelete="CASCADE"), nullable=False, index=True)
+    chapter_number = Column(Integer, nullable=False)
+    chapter_title = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AppendixSection(Base):
+    __tablename__ = "appendix_sections"
+
+    id = Column(String, primary_key=True, default=generate_uuid)
+    draft_id = Column(String, ForeignKey("manuscript_drafts.id", ondelete="CASCADE"), nullable=False, index=True)
+    section_id = Column(String, ForeignKey("manuscript_sections.id", ondelete="CASCADE"), nullable=False, index=True)
+    appendix_label = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ExportProfile(Base):
+    __tablename__ = "export_profiles"
+
+    id = Column(String, primary_key=True, default=generate_uuid)
+    document_id = Column(String, ForeignKey("documents.id", ondelete="CASCADE"), unique=True, nullable=False, index=True)
+    page_size = Column(String, default="A4", nullable=False)
+    margin_top_cm = Column(Float, default=2.54, nullable=False)
+    margin_bottom_cm = Column(Float, default=2.54, nullable=False)
+    margin_left_cm = Column(Float, default=2.54, nullable=False)
+    margin_right_cm = Column(Float, default=2.54, nullable=False)
+    heading_mapping = Column(JSON, nullable=True)
+    book_title = Column(String, nullable=True)
+    author = Column(String, nullable=True)
+    copyright_text = Column(String, nullable=True)
+    dedication = Column(String, nullable=True)
+    include_toc = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    document = relationship("Document", back_populates="export_profile")
