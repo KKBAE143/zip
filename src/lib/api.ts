@@ -1,0 +1,240 @@
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+
+export class ApiError extends Error {
+  status?: number;
+  backendUnavailable: boolean;
+
+  constructor(message: string, options?: { status?: number; backendUnavailable?: boolean }) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = options?.status;
+    this.backendUnavailable = options?.backendUnavailable ?? false;
+  }
+}
+
+export interface JobStatus {
+  job_id: string;
+  document_id: string;
+  status: string;
+  current_stage: number;
+  stage_key: string;
+  stage_name: string;
+  progress_percent: number;
+  progress_message?: string | null;
+  error_log?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface DocumentPart {
+  id: string;
+  part_number: number;
+  page_start?: number | null;
+  page_end?: number | null;
+  page_count?: number | null;
+  filename: string;
+  status: string;
+  download_url: string;
+}
+
+export interface ChunkInfo {
+  id: string;
+  chunk_index: number;
+  page_start: number;
+  page_end: number;
+  page_count: number;
+  status: string;
+  current_stage: string;
+  retry_count: number;
+  progress_percent: number;
+  error_log?: string | null;
+  raw_text_path?: string | null;
+  cleaned_text_path?: string | null;
+  output_part_path?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface EventLog {
+  id: string;
+  level: string;
+  event_type: string;
+  message: string;
+  stage_key?: string | null;
+  chunk_id?: string | null;
+  created_at: string;
+}
+
+export interface ArtifactInfo {
+  id: string;
+  chunk_id?: string | null;
+  type: string;
+  label: string;
+  path: string;
+  size_bytes?: number | null;
+  created_at: string;
+}
+
+export interface MergeValidation {
+  ok: boolean;
+  missing_chunks: number[];
+  missing_parts: number[];
+  part_count: number;
+  chunk_count: number;
+  status: string;
+}
+
+export interface DocumentSummary {
+  id: string;
+  filename: string;
+  status: string;
+  page_count: number;
+  created_at: string;
+  updated_at: string;
+  manifest_available: boolean;
+  merged_docx_available: boolean;
+  latest_job?: JobStatus | null;
+  part_count: number;
+}
+
+export interface DocumentListResult {
+  items: DocumentSummary[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+
+export interface DocumentDetail extends DocumentSummary {
+  local_storage_path: string;
+  storage_root?: string | null;
+  manifest_path?: string | null;
+  merged_docx_path?: string | null;
+  config?: {
+    book_title: string;
+    split_mode: string;
+    pages_per_docx: number;
+    start_page: number;
+    end_page: number;
+    keep_page_markers: boolean;
+    generate_appendix_reference: boolean;
+  } | null;
+  parts: DocumentPart[];
+  manifest_summary?: {
+    input_pdf: string;
+    start_page: number;
+    end_page: number;
+    pages_per_docx: number;
+    total_records: number;
+    kept_pages: number;
+    dropped_pages: number;
+  } | null;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+
+  try {
+    response = await fetch(`${API_BASE}${path}`, init);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new ApiError(`Unable to reach API at ${API_BASE}.`, { backendUnavailable: true });
+    }
+    throw error;
+  }
+
+  if (!response.ok) {
+    const text = await response.text();
+    throw new ApiError(text || `Request failed: ${response.status}`, { status: response.status });
+  }
+  return response.json() as Promise<T>;
+}
+
+export function isBackendUnavailableError(error: unknown): boolean {
+  return error instanceof ApiError && error.backendUnavailable;
+}
+
+export const api = {
+  baseUrl: API_BASE,
+  listDocuments: (params?: { status?: string; q?: string; offset?: number; limit?: number }) => {
+    const search = new URLSearchParams();
+    if (params?.status) search.set('status', params.status);
+    if (params?.q) search.set('q', params.q);
+    if (params?.offset !== undefined) search.set('offset', String(params.offset));
+    if (params?.limit !== undefined) search.set('limit', String(params.limit));
+    const query = search.toString();
+    return request<DocumentListResult>(`/api/v1/documents/${query ? `?${query}` : ''}`);
+  },
+  getDocument: (id: string) => request<DocumentDetail>(`/api/v1/documents/${id}`),
+  getJob: (jobId: string) => request<JobStatus>(`/api/v1/documents/jobs/${jobId}`),
+  getManifest: (id: string) => request<Record<string, unknown>>(`/api/v1/documents/${id}/manifest`),
+  uploadDocument: async (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    let response: Response;
+
+    try {
+      response = await fetch(`${API_BASE}/api/v1/documents/upload`, {
+        method: 'POST',
+        body: formData,
+      });
+    } catch (error) {
+      if (error instanceof TypeError) {
+        throw new ApiError(`Unable to reach API at ${API_BASE}.`, { backendUnavailable: true });
+      }
+      throw error;
+    }
+
+    if (!response.ok) {
+      throw new ApiError(await response.text(), { status: response.status });
+    }
+    return response.json() as Promise<{ id: string; filename: string; status: string; page_count: number; message: string }>;
+  },
+  processDocument: (id: string, payload: Record<string, unknown>) =>
+    request<{ message: string; job_id: string; document_id: string }>(`/api/v1/documents/${id}/process`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  mergeDocument: (id: string, partIds?: string[]) =>
+    request<{ status: string; filename: string; download_url: string }>(`/api/v1/documents/${id}/merge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ part_ids: partIds ?? null }),
+    }),
+  deleteDocument: (id: string) =>
+    request<{ status: string; message: string }>(`/api/v1/documents/${id}`, {
+      method: 'DELETE',
+    }),
+  getChunks: (id: string) => request<ChunkInfo[]>(`/api/v1/documents/${id}/chunks`),
+  getEvents: (id: string) => request<EventLog[]>(`/api/v1/documents/${id}/events`),
+  getArtifacts: (id: string) => request<ArtifactInfo[]>(`/api/v1/documents/${id}/artifacts`),
+  getMergeValidation: (id: string) => request<MergeValidation>(`/api/v1/documents/${id}/merge-validation`),
+  getSystemHealth: () => request<Record<string, number>>('/api/v1/documents/system/health'),
+  rerunChunk: (documentId: string, chunkId: string) =>
+    request<{ status: string; chunk_id: string }>(`/api/v1/documents/${documentId}/chunks/${chunkId}/rerun`, {
+      method: 'POST',
+    }),
+  rerunChunks: (documentId: string, chunkIds: string[], stageKey = 'extract') =>
+    request<{ items: Array<{ status: string; chunk_id: string; error?: string }>; stage_key: string }>(`/api/v1/documents/${documentId}/chunks/rerun`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chunk_ids: chunkIds, stage_key: stageKey }),
+    }),
+  archiveDocument: (id: string) =>
+    request<{ status: string }>(`/api/v1/documents/${id}/archive`, {
+      method: 'POST',
+    }),
+  cloneConfig: (id: string, sourceDocumentId: string) =>
+    request<{ status: string }>(`/api/v1/documents/${id}/clone-config?source_document_id=${sourceDocumentId}`, {
+      method: 'POST',
+    }),
+  cancelJob: (jobId: string) =>
+    request<{ status: string }>(`/api/v1/documents/jobs/${jobId}/cancel`, {
+      method: 'POST',
+    }),
+};
+
+export function absoluteUrl(path: string): string {
+  if (/^https?:\/\//.test(path)) return path;
+  return `${API_BASE}${path}`;
+}

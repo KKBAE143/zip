@@ -1,0 +1,543 @@
+import json
+import os
+import shutil
+import uuid
+from pathlib import Path
+from typing import List
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.database import get_db
+from app.models.document import Artifact, Chunk, Document, DocumentConfig, DocumentStatus, ExportPart, Job, JobStatus
+from app.schemas.document import (
+    ChunkRerunRequest,
+    DocumentConfigCreate,
+    DocumentCreateResponse,
+    DocumentDetailResponse,
+    DocumentListResponse,
+    DocumentResponse,
+    ExportPartResponse,
+    JobStatusResponse,
+    MergeRequest,
+    MergeResponse,
+)
+from app.services.manuscript_pipeline import build_manifest_summary, build_system_health, inspect_pdf, merge_document_parts, rerun_chunk, validate_merge
+
+router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
+
+
+def _build_job_response(job: Job) -> JobStatusResponse:
+    return JobStatusResponse(
+        job_id=job.id,
+        document_id=job.document_id,
+        status=job.status.value if hasattr(job.status, "value") else str(job.status),
+        current_stage=job.stage,
+        stage_key=job.stage_key,
+        stage_name=job.stage_name,
+        progress_percent=job.progress_percent,
+        progress_message=job.progress_message,
+        error_log=job.error_log,
+        created_at=job.created_at,
+        updated_at=job.updated_at,
+    )
+
+
+def _build_part_response(part: ExportPart) -> ExportPartResponse:
+    return ExportPartResponse(
+        id=part.id,
+        part_number=part.part_number,
+        page_start=part.page_start,
+        page_end=part.page_end,
+        page_count=part.page_count,
+        filename=part.filename,
+        status=part.status.value if hasattr(part.status, "value") else str(part.status),
+        download_url=f"/api/v1/documents/parts/{part.id}/download",
+    )
+
+
+def _build_document_response(document: Document) -> DocumentResponse:
+    latest_job = document.jobs[0] if document.jobs else None
+    return DocumentResponse(
+        id=document.id,
+        filename=document.filename,
+        status=document.status.value if hasattr(document.status, "value") else str(document.status),
+        page_count=document.page_count or 0,
+        created_at=document.created_at,
+        updated_at=document.updated_at,
+        manifest_available=bool(document.manifest_path and Path(document.manifest_path).exists()),
+        merged_docx_available=bool(document.merged_docx_path and Path(document.merged_docx_path).exists()),
+        latest_job=_build_job_response(latest_job) if latest_job else None,
+        part_count=len(document.parts),
+    )
+
+
+@router.post("/upload", response_model=DocumentCreateResponse)
+async def upload_document(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    filename = file.filename or "upload.pdf"
+    if not filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
+
+    document_id = str(uuid.uuid4())
+    safe_filename = f"{document_id}_{filename}"
+    upload_path = Path(settings.UPLOAD_DIR)
+    upload_path.mkdir(parents=True, exist_ok=True)
+    file_path = upload_path / safe_filename
+
+    try:
+        with file_path.open("wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+        inspection = inspect_pdf(str(file_path))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to save or inspect file: {exc}") from exc
+
+    document = Document(
+        id=document_id,
+        filename=filename,
+        local_storage_path=str(file_path),
+        page_count=inspection["page_count"],
+        status=DocumentStatus.uploaded,
+    )
+    db.add(document)
+    db.commit()
+    db.refresh(document)
+
+    return DocumentCreateResponse(
+        id=document.id,
+        filename=document.filename,
+        status=document.status.value,
+        page_count=document.page_count or 0,
+        message="Document uploaded successfully.",
+    )
+
+
+@router.post("/{document_id}/process")
+def process_document(document_id: str, config: DocumentConfigCreate, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    db_config = db.query(DocumentConfig).filter(DocumentConfig.document_id == document_id).first()
+    config_data = config.model_dump()
+    if db_config:
+        for key, value in config_data.items():
+            setattr(db_config, key, value)
+    else:
+        db_config = DocumentConfig(document_id=document_id, **config_data)
+        db.add(db_config)
+
+    job = Job(
+        document_id=document_id,
+        status=JobStatus.pending,
+        stage=1,
+        stage_key="queued",
+        stage_name="Queued",
+        progress_percent=0.0,
+        progress_message="Waiting for worker",
+    )
+    db.add(job)
+    document.status = DocumentStatus.queued
+    db.commit()
+    db.refresh(job)
+
+    try:
+        from app.tasks.orchestrator import start_document_pipeline
+
+        celery_task = start_document_pipeline.delay(document_id, job.id)
+        job.celery_task_id = celery_task.id
+        document.status = DocumentStatus.processing
+        db.commit()
+    except Exception as exc:
+        job.status = JobStatus.failed
+        job.error_log = str(exc)
+        document.status = DocumentStatus.failed
+        document.error_log = str(exc)
+        db.commit()
+        raise HTTPException(status_code=500, detail=f"Failed to queue task: {exc}") from exc
+
+    return {"message": "Processing started", "job_id": job.id, "document_id": document_id}
+
+
+@router.post("/{document_id}/archive")
+def archive_document(document_id: str, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    document.status = DocumentStatus.archived
+    db.commit()
+    return {"status": "success"}
+
+
+@router.post("/{document_id}/clone-config")
+def clone_document_config(document_id: str, source_document_id: str, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    source = db.query(DocumentConfig).filter(DocumentConfig.document_id == source_document_id).first()
+    if not document or not source:
+        raise HTTPException(status_code=404, detail="Document or source config not found.")
+    target = db.query(DocumentConfig).filter(DocumentConfig.document_id == document_id).first()
+    payload = {
+        "book_title": source.book_title,
+        "split_mode": source.split_mode,
+        "pages_per_docx": source.pages_per_docx,
+        "start_page": source.start_page,
+        "end_page": source.end_page,
+        "keep_page_markers": source.keep_page_markers,
+        "generate_appendix_reference": source.generate_appendix_reference,
+    }
+    if target:
+        for key, value in payload.items():
+            setattr(target, key, value)
+    else:
+        db.add(DocumentConfig(document_id=document_id, **payload))
+    db.commit()
+    return {"status": "success"}
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_job(job_id: str, db: Session = Depends(get_db)):
+    job = db.query(Job).filter(Job.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    job.status = JobStatus.failed
+    job.error_log = "Cancelled by user"
+    if job.document:
+        job.document.status = DocumentStatus.failed
+    db.commit()
+    return {"status": "success"}
+
+
+@router.get("/jobs/{job_id}", response_model=JobStatusResponse)
+def get_job_status(job_id: str, db: Session = Depends(get_db)):
+    job = db.query(Job).filter(Job.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return _build_job_response(job)
+
+
+@router.get("/", response_model=DocumentListResponse)
+def list_documents(
+    db: Session = Depends(get_db),
+    status: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    query = db.query(Document)
+    if status and status.upper() != "ALL":
+        query = query.filter(Document.status == status.upper())
+    if q:
+        query = query.filter(Document.filename.ilike(f"%{q}%"))
+    total = query.count()
+    documents = query.order_by(Document.updated_at.desc()).offset(offset).limit(limit).all()
+    return DocumentListResponse(items=[_build_document_response(document) for document in documents], total=total, offset=offset, limit=limit)
+
+
+@router.get("/{document_id}", response_model=DocumentDetailResponse)
+def get_document(document_id: str, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    latest_job = document.jobs[0] if document.jobs else None
+    base_response = _build_document_response(document).model_dump()
+    return DocumentDetailResponse(
+        **base_response,
+        local_storage_path=document.local_storage_path,
+        storage_root=document.storage_root,
+        manifest_path=document.manifest_path,
+        merged_docx_path=document.merged_docx_path,
+        config=document.config,
+        parts=[_build_part_response(part) for part in document.parts],
+        manifest_summary=build_manifest_summary(document),
+    )
+
+
+@router.get("/{document_id}/parts", response_model=List[ExportPartResponse])
+def list_document_parts(document_id: str, db: Session = Depends(get_db)):
+    parts = db.query(ExportPart).filter(ExportPart.document_id == document_id).order_by(ExportPart.part_number.asc()).all()
+    return [_build_part_response(part) for part in parts]
+
+
+@router.get("/{document_id}/manifest")
+def get_document_manifest(document_id: str, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document or not document.manifest_path:
+        raise HTTPException(status_code=404, detail="Manifest not found.")
+    manifest_path = Path(document.manifest_path)
+    if not manifest_path.exists():
+        raise HTTPException(status_code=404, detail="Manifest file missing.")
+    return json.loads(manifest_path.read_text(encoding="utf-8"))
+
+
+@router.get("/{document_id}/manifest/preview")
+def get_document_manifest_preview(document_id: str, db: Session = Depends(get_db), q: str | None = Query(default=None), limit: int = Query(default=20, ge=1, le=200)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document or not document.manifest_path:
+        raise HTTPException(status_code=404, detail="Manifest not found.")
+    manifest_path = Path(document.manifest_path)
+    if not manifest_path.exists():
+        raise HTTPException(status_code=404, detail="Manifest file missing.")
+    lines = manifest_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    if q:
+        lowered = q.lower()
+        lines = [line for line in lines if lowered in line.lower()]
+    return {"lines": lines[:limit], "total": len(lines)}
+
+
+@router.get("/{document_id}/chunks")
+def get_document_chunks(document_id: str, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return [
+        {
+            "id": chunk.id,
+            "chunk_index": chunk.chunk_index,
+            "page_start": chunk.page_start,
+            "page_end": chunk.page_end,
+            "page_count": chunk.page_count,
+            "status": getattr(chunk.status, "value", str(chunk.status)),
+            "current_stage": chunk.current_stage,
+            "retry_count": chunk.retry_count,
+            "progress_percent": chunk.progress_percent,
+            "error_log": chunk.error_log,
+            "raw_text_path": chunk.raw_text_path,
+            "cleaned_text_path": chunk.cleaned_text_path,
+            "output_part_path": chunk.output_part_path,
+            "started_at": chunk.started_at,
+            "finished_at": chunk.finished_at,
+        }
+        for chunk in document.chunks
+    ]
+
+
+@router.get("/{document_id}/events")
+def get_document_events(document_id: str, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return [
+        {
+            "id": event.id,
+            "level": event.level,
+            "event_type": event.event_type,
+            "message": event.message,
+            "stage_key": event.stage_key,
+            "chunk_id": event.chunk_id,
+            "created_at": event.created_at,
+        }
+        for event in document.events
+    ]
+
+
+@router.get("/{document_id}/artifacts")
+def get_document_artifacts(document_id: str, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return [
+        {
+            "id": artifact.id,
+            "chunk_id": artifact.chunk_id,
+            "type": getattr(artifact.artifact_type, "value", str(artifact.artifact_type)),
+            "label": artifact.label,
+            "path": artifact.path,
+            "size_bytes": artifact.size_bytes,
+            "created_at": artifact.created_at,
+        }
+        for artifact in document.artifacts
+    ]
+
+
+@router.get("/artifacts/{artifact_id}/preview")
+def preview_artifact(artifact_id: str, db: Session = Depends(get_db), q: str | None = Query(default=None), limit: int = Query(default=40, ge=1, le=200)):
+    artifact = db.query(Artifact).filter(Artifact.id == artifact_id).first()
+    if not artifact:
+        raise HTTPException(status_code=404, detail="Artifact not found.")
+    artifact_path = Path(artifact.path)
+    if not artifact_path.exists():
+        raise HTTPException(status_code=404, detail="Artifact file missing.")
+    if artifact_path.suffix.lower() not in {".txt", ".json", ".log"}:
+        return {"lines": [artifact_path.name], "total": 1}
+    lines = artifact_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    if q:
+        lowered = q.lower()
+        lines = [line for line in lines if lowered in line.lower()]
+    return {"lines": lines[:limit], "total": len(lines)}
+
+
+@router.get("/artifacts/{artifact_id}/download")
+def download_artifact(artifact_id: str, db: Session = Depends(get_db)):
+    artifact = db.query(Artifact).filter(Artifact.id == artifact_id).first()
+    if not artifact:
+        raise HTTPException(status_code=404, detail="Artifact not found.")
+    artifact_path = Path(artifact.path)
+    if not artifact_path.exists():
+        raise HTTPException(status_code=404, detail="Artifact file missing.")
+    return FileResponse(path=str(artifact_path), filename=artifact_path.name)
+
+
+@router.post("/{document_id}/chunks/{chunk_id}/rerun")
+def rerun_document_chunk(document_id: str, chunk_id: str, db: Session = Depends(get_db)):
+    try:
+        return rerun_chunk(document_id, chunk_id, db)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to rerun chunk: {exc}") from exc
+
+
+@router.post("/{document_id}/chunks/rerun")
+def rerun_document_chunks(document_id: str, payload: ChunkRerunRequest, db: Session = Depends(get_db)):
+    results = []
+    for chunk_id in payload.chunk_ids:
+      try:
+        results.append(rerun_chunk(document_id, chunk_id, db, payload.stage_key))
+      except Exception as exc:
+        results.append({"status": "failed", "chunk_id": chunk_id, "error": str(exc)})
+    return {"items": results, "stage_key": payload.stage_key}
+
+
+@router.get("/{document_id}/source")
+def download_source_pdf(document_id: str, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    if not os.path.exists(document.local_storage_path):
+        raise HTTPException(status_code=404, detail="Source PDF missing.")
+    return FileResponse(path=document.local_storage_path, filename=document.filename, media_type="application/pdf")
+
+
+@router.get("/parts/{part_id}/download")
+def download_part(part_id: str, db: Session = Depends(get_db)):
+    part = db.query(ExportPart).filter(ExportPart.id == part_id).first()
+    if not part:
+        raise HTTPException(status_code=404, detail="Part not found.")
+    if not os.path.exists(part.local_docx_path):
+        raise HTTPException(status_code=404, detail="Part file missing.")
+    return FileResponse(
+        path=part.local_docx_path,
+        filename=part.filename,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+
+
+@router.get("/parts/{part_id}/preview")
+def preview_part(part_id: str, db: Session = Depends(get_db), q: str | None = Query(default=None), limit: int = Query(default=40, ge=1, le=200)):
+    part = db.query(ExportPart).filter(ExportPart.id == part_id).first()
+    if not part:
+        raise HTTPException(status_code=404, detail="Part not found.")
+    if not os.path.exists(part.local_docx_path):
+        raise HTTPException(status_code=404, detail="Part file missing.")
+    from docx import Document as DocxDocument
+
+    doc = DocxDocument(part.local_docx_path)
+    paragraphs = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+    if q:
+        lowered = q.lower()
+        paragraphs = [p for p in paragraphs if lowered in p.lower()]
+    return {"lines": paragraphs[:limit], "total": len(paragraphs)}
+
+
+@router.post("/{document_id}/merge", response_model=MergeResponse)
+def merge_document(document_id: str, merge_request: MergeRequest, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    query = db.query(ExportPart).filter(ExportPart.document_id == document_id)
+    part_ids = list(merge_request.part_ids or [])
+    if part_ids:
+        query = query.filter(ExportPart.id.in_(part_ids))
+    parts = query.order_by(ExportPart.part_number.asc()).all()
+    if not parts:
+        raise HTTPException(status_code=400, detail="No export parts available to merge.")
+
+    validation = validate_merge(document, parts, document.chunks)
+    if not validation["ok"]:
+        raise HTTPException(status_code=400, detail=validation)
+
+    try:
+        merged_path = merge_document_parts(document, parts)
+        document.merged_docx_path = str(merged_path)
+        db.commit()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to merge document: {exc}") from exc
+
+    return MergeResponse(
+        status="success",
+        filename=merged_path.name,
+        download_url=f"/api/v1/documents/{document_id}/merged/download",
+    )
+
+
+@router.get("/{document_id}/merge-validation")
+def get_merge_validation(document_id: str, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return validate_merge(document, document.parts, document.chunks)
+
+
+@router.get("/system/health")
+def get_system_health(db: Session = Depends(get_db)):
+    return build_system_health(db)
+
+
+@router.get("/{document_id}/merged/download")
+def download_merged_document(document_id: str, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document or not document.merged_docx_path:
+        raise HTTPException(status_code=404, detail="Merged document not found.")
+    merged_path = Path(document.merged_docx_path)
+    if not merged_path.exists():
+        raise HTTPException(status_code=404, detail="Merged file missing.")
+    return FileResponse(
+        path=str(merged_path),
+        filename=merged_path.name,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+
+
+@router.delete("/{document_id}")
+def delete_document(document_id: str, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    file_paths: list[Path] = []
+    dir_paths: list[Path] = []
+
+    if document.local_storage_path:
+        file_paths.append(Path(document.local_storage_path))
+    if document.manifest_path:
+        file_paths.append(Path(document.manifest_path))
+    if document.merged_docx_path:
+        file_paths.append(Path(document.merged_docx_path))
+    if document.storage_root:
+        dir_paths.append(Path(document.storage_root))
+
+    for part in document.parts:
+        if part.local_docx_path:
+            file_paths.append(Path(part.local_docx_path))
+
+    db.delete(document)
+    db.commit()
+
+    for file_path in file_paths:
+        try:
+            if file_path.exists() and file_path.is_file():
+                file_path.unlink()
+        except OSError:
+            pass
+
+    for dir_path in dir_paths:
+        try:
+            if dir_path.exists() and dir_path.is_dir():
+                shutil.rmtree(dir_path, ignore_errors=True)
+        except OSError:
+            pass
+
+    return {"status": "success", "message": "Document deleted."}

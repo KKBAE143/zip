@@ -1,0 +1,16 @@
+fastapi
+uvicorn
+sqlalchemy
+celery
+redis
+python-multipart
+pymupdf
+google-genai
+python-docx
+docxcompose
+python-dotenv
+pydantic
+pydantic-settings
+firebase-admin
+alembic
+psycopg[binary]

@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mkdir backend:*)",
+      "Read(//c/Users/kkbae/Downloads/zip/backend/**)",
+      "Bash(chmod +x run.sh)",
+      "Bash(source venv/Scripts/activate || source venv/bin/activate\npip install docxcompose)",
+      "Bash(cat << 'EOF' > backend/.env.example\nGEMINI_API_KEY=your_free_gemini_api_key_here\nEOF)",
+      "Bash(cat << 'EOF' > .env.example\nGEMINI_API_KEY=your_free_gemini_api_key_here\nEOF)"
+    ]
+  }
+}
