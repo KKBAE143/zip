@@ -180,6 +180,14 @@ export default function DocumentDetails() {
               <a href={absoluteUrl(`/api/v1/documents/${document.id}/source`)} className="px-4 py-2 rounded-xl bg-[#222222] text-white font-medium">
                 Download Source PDF
               </a>
+              {document.status === 'completed' && (
+                <button
+                  onClick={() => navigate(`/workspace/${document.id}`)}
+                  className="px-4 py-2 rounded-xl bg-[#6A8776] text-white font-medium"
+                >
+                  Open Workspace
+                </button>
+              )}
               {document.merged_docx_available && (
                 <a href={absoluteUrl(`/api/v1/documents/${document.id}/merged/download`)} className="px-4 py-2 rounded-xl bg-[#6A8776] text-white font-medium">
                   Download Merged DOCX

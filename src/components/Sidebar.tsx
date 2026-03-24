@@ -1,5 +1,5 @@
 import React from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useMatch, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
   LayoutGrid,
@@ -7,18 +7,30 @@ import {
   LogOut,
   Layers,
   FileUp,
-  Download
+  Download,
+  BookOpen,
 } from 'lucide-react';
 
 export default function Sidebar() {
   const { user, logOut } = useAuth();
+  const navigate = useNavigate();
+  const onWorkspace = useMatch('/workspace/:id');
 
   const navItems = [
-    { icon: LayoutGrid, path: '/', label: 'Dashboard' },
-    { icon: FileUp, path: '/upload', label: 'Upload' },
-    { icon: FileText, path: '/documents', label: 'Documents' },
-    { icon: Download, path: '/merge', label: 'Merge' },
+    { icon: LayoutGrid, path: '/', label: 'Dashboard', end: true },
+    { icon: FileUp, path: '/upload', label: 'Upload', end: true },
+    { icon: FileText, path: '/documents', label: 'Documents', end: false },
+    { icon: Download, path: '/merge', label: 'Merge', end: true },
   ];
+
+  const goToWorkspace = () => {
+    const lastId = localStorage.getItem('lastWorkspaceDocId');
+    if (lastId) {
+      navigate(`/workspace/${lastId}`);
+    } else {
+      navigate('/documents');
+    }
+  };
 
   return (
     <>
@@ -33,6 +45,7 @@ export default function Sidebar() {
               <NavLink
                 key={index}
                 to={item.path}
+                end={item.end}
                 className={({ isActive }) =>
                   `w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 ${
                     isActive
@@ -45,10 +58,21 @@ export default function Sidebar() {
                 <item.icon size={20} />
               </NavLink>
             ))}
+            <button
+              onClick={goToWorkspace}
+              className={`w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 ${
+                onWorkspace
+                  ? 'bg-[#222222] text-white shadow-md'
+                  : 'text-[#888888] hover:bg-gray-100'
+              }`}
+              title="Workspace"
+            >
+              <BookOpen size={20} />
+            </button>
           </nav>
         </div>
         <div className="flex flex-col items-center gap-4 w-full pt-4">
-          <button 
+          <button
             onClick={logOut}
             className="w-12 h-12 rounded-full text-[#888888] hover:bg-gray-100 flex items-center justify-center transition-colors"
             title="Sign Out"
@@ -70,10 +94,11 @@ export default function Sidebar() {
           <NavLink
             key={index}
             to={item.path}
+            end={item.end}
             className={({ isActive }) =>
               `flex flex-col items-center justify-center w-16 h-16 rounded-xl transition-all duration-200 ${
-                isActive 
-                  ? 'text-[#222222]' 
+                isActive
+                  ? 'text-[#222222]'
                   : 'text-[#888888] hover:text-[#222222]'
               }`
             }
@@ -82,7 +107,16 @@ export default function Sidebar() {
             <span className="text-[10px] font-medium">{item.label}</span>
           </NavLink>
         ))}
-        <button 
+        <button
+          onClick={goToWorkspace}
+          className={`flex flex-col items-center justify-center w-16 h-16 rounded-xl transition-all duration-200 ${
+            onWorkspace ? 'text-[#222222]' : 'text-[#888888] hover:text-[#222222]'
+          }`}
+        >
+          <BookOpen size={24} className="mb-1" />
+          <span className="text-[10px] font-medium">Workspace</span>
+        </button>
+        <button
           onClick={logOut}
           className="flex flex-col items-center justify-center w-16 h-16 rounded-xl text-[#888888] hover:text-[#222222] transition-all duration-200"
         >

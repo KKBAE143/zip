@@ -238,3 +238,78 @@ export function absoluteUrl(path: string): string {
   if (/^https?:\/\//.test(path)) return path;
   return `${API_BASE}${path}`;
 }
+
+export type SectionStatus = 'pending' | 'reviewed' | 'approved' | 'locked';
+export type BreakType = 'chapter' | 'page';
+
+export interface ManuscriptDraft {
+  id: string;
+  document_id: string;
+  status: string;
+  mode?: string | null;
+  created_at: string;
+  updated_at: string;
+  section_count?: number;
+}
+
+export interface SectionVersion {
+  id: string;
+  section_id: string;
+  version_number: number;
+  content: string;
+  created_at: string;
+  is_original: boolean;
+}
+
+export interface ManuscriptSection {
+  id: string;
+  draft_id: string;
+  position: number;
+  heading?: string | null;
+  content: string;
+  status: SectionStatus;
+  is_appendix: boolean;
+  break_before?: BreakType | null;
+  source_chunk_text?: string | null;
+  current_version_number?: number;
+  versions?: SectionVersion[];
+}
+
+export const draftApi = {
+  getDraft: (documentId: string) =>
+    request<ManuscriptDraft>(`/api/v1/documents/${documentId}/draft`),
+
+  getSections: (draftId: string) =>
+    request<ManuscriptSection[]>(`/api/v1/drafts/${draftId}/sections`),
+
+  updateSection: (sectionId: string, payload: { content?: string; status?: SectionStatus; is_appendix?: boolean; break_before?: BreakType | null }) =>
+    request<ManuscriptSection>(`/api/v1/sections/${sectionId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  getSectionVersions: (sectionId: string) =>
+    request<SectionVersion[]>(`/api/v1/sections/${sectionId}/versions`),
+
+  moveSectionUp: (draftId: string, sectionId: string) =>
+    request<ManuscriptSection[]>(`/api/v1/drafts/${draftId}/sections/${sectionId}/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ direction: 'up' }),
+    }),
+
+  moveSectionDown: (draftId: string, sectionId: string) =>
+    request<ManuscriptSection[]>(`/api/v1/drafts/${draftId}/sections/${sectionId}/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ direction: 'down' }),
+    }),
+
+  assembleDraft: (documentId: string, mode: string) =>
+    request<{ status: string; draft_id: string }>(`/api/v1/documents/${documentId}/assemble`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    }),
+};
