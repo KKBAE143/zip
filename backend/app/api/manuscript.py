@@ -7,7 +7,9 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models.document import (
+    ApprovalStatus,
     AssemblyMode,
+    Chunk,
     Document,
     DraftStatus,
     ExportProfile,
@@ -24,11 +26,20 @@ router = APIRouter(tags=["manuscript"])
 
 class AssembleRequest(BaseModel):
     mode: AssemblyMode = AssemblyMode.structured
+    override_warnings: bool = False
 
 
 class SectionUpdateRequest(BaseModel):
     content: str
     edit_note: Optional[str] = None
+
+
+class FlagRequest(BaseModel):
+    note: str
+
+
+class UnlockRequest(BaseModel):
+    reason: str
 
 
 class ExportProfileUpdate(BaseModel):
@@ -56,7 +67,7 @@ def _section_version_dict(v: SectionVersion) -> Dict[str, Any]:
     }
 
 
-def _section_dict(section: ManuscriptSection, include_content: bool = True) -> Dict[str, Any]:
+def _section_dict(section: ManuscriptSection, include_content: bool = True, chunk: Optional[Any] = None) -> Dict[str, Any]:
     current = section.current_version
     result = {
         "id": section.id,
@@ -67,10 +78,17 @@ def _section_dict(section: ManuscriptSection, include_content: bool = True) -> D
         "section_type": section.section_type,
         "title": section.title,
         "review_status": section.review_status.value if hasattr(section.review_status, "value") else str(section.review_status),
+        "approval_status": section.approval_status.value if hasattr(section, "approval_status") and section.approval_status and hasattr(section.approval_status, "value") else (str(section.approval_status) if hasattr(section, "approval_status") and section.approval_status else "PENDING"),
+        "flag_note": section.flag_note,
+        "lock_reason": section.lock_reason,
         "version_count": len(section.versions),
         "created_at": section.created_at,
         "updated_at": section.updated_at,
     }
+    if chunk:
+        result["chunk_index"] = chunk.chunk_index
+        result["chunk_stage"] = chunk.current_stage
+        result["chunk_status"] = chunk.status.value if hasattr(chunk.status, "value") else str(chunk.status)
     if include_content and current:
         result["current_content"] = current.content
         result["current_version_number"] = current.version_number
@@ -121,6 +139,23 @@ def start_assembly(document_id: str, request: AssembleRequest, db: Session = Dep
     document = db.query(Document).filter(Document.id == document_id).first()
     if not document:
         raise HTTPException(status_code=404, detail="Document not found.")
+
+    existing_draft = (
+        db.query(ManuscriptDraft)
+        .filter(ManuscriptDraft.document_id == document_id)
+        .order_by(ManuscriptDraft.created_at.desc())
+        .first()
+    )
+    if existing_draft and not request.override_warnings:
+        sections = existing_draft.sections
+        not_approved = [s for s in sections if s.review_status not in (ReviewStatus.approved, ReviewStatus.locked)]
+        if not_approved:
+            return {
+                "warning": True,
+                "pending_review_count": len(not_approved),
+                "total_sections": len(sections),
+                "message": f"{len(not_approved)} of {len(sections)} sections are not yet approved. Pass override_warnings=true to assemble anyway.",
+            }
 
     draft = assemble_manuscript(db, document, request.mode)
     return _draft_dict(draft)
@@ -262,7 +297,15 @@ def approve_section(section_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=409, detail="Section is locked.")
 
     section.review_status = ReviewStatus.approved
+    section.flag_note = None
     section.updated_at = datetime.utcnow()
+
+    action = UserEditAction(
+        section_id=section.id,
+        action_type="approve",
+        note="Section approved",
+    )
+    db.add(action)
     db.commit()
     return {"section_id": section_id, "review_status": "APPROVED"}
 
@@ -273,10 +316,128 @@ def lock_section(section_id: str, db: Session = Depends(get_db)):
     if not section:
         raise HTTPException(status_code=404, detail="Section not found.")
 
+    action = UserEditAction(
+        section_id=section.id,
+        action_type="lock",
+        note="Section locked",
+    )
+    db.add(action)
     section.review_status = ReviewStatus.locked
     section.updated_at = datetime.utcnow()
     db.commit()
     return {"section_id": section_id, "review_status": "LOCKED"}
+
+
+@router.post("/api/v1/sections/{section_id}/flag")
+def flag_section(section_id: str, request: FlagRequest, db: Session = Depends(get_db)):
+    section = db.query(ManuscriptSection).filter(ManuscriptSection.id == section_id).first()
+    if not section:
+        raise HTTPException(status_code=404, detail="Section not found.")
+
+    if section.review_status == ReviewStatus.locked:
+        raise HTTPException(status_code=409, detail="Section is locked and cannot be flagged.")
+
+    section.review_status = ReviewStatus.reviewed
+    section.flag_note = request.note
+    section.updated_at = datetime.utcnow()
+
+    action = UserEditAction(
+        section_id=section.id,
+        action_type="flag",
+        note=request.note,
+    )
+    db.add(action)
+    db.commit()
+    return _section_dict(section, include_content=False)
+
+
+@router.post("/api/v1/sections/{section_id}/unlock")
+def unlock_section(section_id: str, request: UnlockRequest, db: Session = Depends(get_db)):
+    section = db.query(ManuscriptSection).filter(ManuscriptSection.id == section_id).first()
+    if not section:
+        raise HTTPException(status_code=404, detail="Section not found.")
+
+    section.review_status = ReviewStatus.reviewed
+    section.lock_reason = request.reason
+    section.updated_at = datetime.utcnow()
+
+    action = UserEditAction(
+        section_id=section.id,
+        action_type="unlock",
+        note=request.reason,
+    )
+    db.add(action)
+    db.commit()
+    return _section_dict(section, include_content=False)
+
+
+@router.get("/api/v1/documents/{document_id}/review-queue")
+def get_document_review_queue(document_id: str, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    draft = (
+        db.query(ManuscriptDraft)
+        .filter(ManuscriptDraft.document_id == document_id)
+        .order_by(ManuscriptDraft.created_at.desc())
+        .first()
+    )
+    if not draft:
+        return {"document_id": document_id, "filename": document.filename, "sections": [], "total": 0}
+
+    chunk_map: Dict[str, Any] = {}
+    if draft.sections:
+        chunk_ids = [s.chunk_id for s in draft.sections if s.chunk_id]
+        if chunk_ids:
+            chunks = db.query(Chunk).filter(Chunk.id.in_(chunk_ids)).all()
+            chunk_map = {c.id: c for c in chunks}
+
+    sections = draft.sections
+    return {
+        "document_id": document_id,
+        "filename": document.filename,
+        "draft_id": draft.id,
+        "sections": [_section_dict(s, include_content=False, chunk=chunk_map.get(s.chunk_id) if s.chunk_id else None) for s in sections],
+        "total": len(sections),
+        "approved_count": sum(1 for s in sections if s.review_status in (ReviewStatus.approved, ReviewStatus.locked)),
+    }
+
+
+@router.get("/api/v1/review-queue")
+def get_global_review_queue(db: Session = Depends(get_db)):
+    drafts = db.query(ManuscriptDraft).order_by(ManuscriptDraft.created_at.desc()).all()
+    seen_docs: set = set()
+    items = []
+    for draft in drafts:
+        if draft.document_id in seen_docs:
+            continue
+        seen_docs.add(draft.document_id)
+        document = draft.document
+        if not document:
+            continue
+
+        chunk_map: Dict[str, Any] = {}
+        sections = draft.sections
+        if sections:
+            chunk_ids = [s.chunk_id for s in sections if s.chunk_id]
+            if chunk_ids:
+                chunks = db.query(Chunk).filter(Chunk.id.in_(chunk_ids)).all()
+                chunk_map = {c.id: c for c in chunks}
+
+        for section in sections:
+            chunk = chunk_map.get(section.chunk_id) if section.chunk_id else None
+            items.append({
+                **_section_dict(section, include_content=False, chunk=chunk),
+                "document_id": document.id,
+                "document_filename": document.filename,
+            })
+
+    return {
+        "items": items,
+        "total": len(items),
+        "approved_count": sum(1 for it in items if it["review_status"] in ("APPROVED", "LOCKED")),
+    }
 
 
 @router.get("/api/v1/documents/{document_id}/export-profile")

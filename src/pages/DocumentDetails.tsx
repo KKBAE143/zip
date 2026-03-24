@@ -1,10 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Download, FileText, RefreshCw } from 'lucide-react';
+import { CheckCircle, Download, FileText, Flag, Lock, RefreshCw } from 'lucide-react';
 
 import Header from '../components/Header';
 import DeleteProjectButton from '../components/DeleteProjectButton';
-import { absoluteUrl, api, ArtifactInfo, ChunkInfo, DocumentDetail, EventLog, MergeValidation } from '../lib/api';
+import { absoluteUrl, api, ArtifactInfo, ChunkInfo, DocumentDetail, EventLog, ManuscriptSection, MergeValidation, ReviewStatus } from '../lib/api';
+
+function ReviewStatusBadge({ status }: { status: ReviewStatus }) {
+  const base = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium';
+  switch (status) {
+    case 'PENDING':
+      return <span className={`${base} bg-yellow-100 text-yellow-700`}>Awaiting</span>;
+    case 'REVIEWED':
+      return <span className={`${base} bg-orange-100 text-orange-700`}><Flag size={10} /> Flagged</span>;
+    case 'APPROVED':
+      return <span className={`${base} bg-green-100 text-green-700`}><CheckCircle size={10} /> Approved</span>;
+    case 'LOCKED':
+      return <span className={`${base} bg-gray-200 text-gray-700`}><Lock size={10} /> Locked</span>;
+    default:
+      return null;
+  }
+}
 
 const phaseMap = [
   { key: 'queued', label: 'Queued' },
@@ -42,6 +58,7 @@ export default function DocumentDetails() {
   const [previewQuery, setPreviewQuery] = useState('');
   const [selectedChunkIds, setSelectedChunkIds] = useState<string[]>([]);
   const [bulkStageKey, setBulkStageKey] = useState('extract');
+  const [chunkSectionMap, setChunkSectionMap] = useState<Record<string, ManuscriptSection>>({});
   const previewRef = React.useRef<HTMLDivElement | null>(null);
 
   const searchParams = new URLSearchParams(location.search);
@@ -54,11 +71,12 @@ export default function DocumentDetails() {
     const load = async () => {
       try {
         const data = await api.getDocument(id);
-        const [chunkData, eventData, artifactData, mergeData] = await Promise.all([
+        const [chunkData, eventData, artifactData, mergeData, reviewData] = await Promise.all([
           api.getChunks(id),
           api.getEvents(id),
           api.getArtifacts(id),
           api.getMergeValidation(id),
+          api.getDocumentReviewQueue(id).catch(() => null),
         ]);
         if (active) {
           setDocument(data);
@@ -66,6 +84,15 @@ export default function DocumentDetails() {
           setEvents(eventData);
           setArtifacts(artifactData);
           setMergeValidation(mergeData);
+          if (reviewData?.sections) {
+            const map: Record<string, ManuscriptSection> = {};
+            for (const section of reviewData.sections) {
+              if (section.chunk_id) {
+                map[section.chunk_id] = section;
+              }
+            }
+            setChunkSectionMap(map);
+          }
           setError(null);
         }
       } catch (loadError) {
@@ -335,7 +362,9 @@ export default function DocumentDetails() {
                   Rerun Selected Chunks
                 </button>
               </div>
-              {chunks.map((chunk) => (
+              {chunks.map((chunk) => {
+                const section = chunkSectionMap[chunk.id];
+                return (
                 <div key={chunk.id} className="border border-gray-100 rounded-2xl p-4">
                   <div className="flex justify-between gap-4">
                     <div className="flex items-start gap-3">
@@ -350,7 +379,10 @@ export default function DocumentDetails() {
                         className="mt-1"
                       />
                       <div>
-                      <div className="font-semibold">Chunk {chunk.chunk_index}</div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold">Chunk {chunk.chunk_index}</span>
+                        {section && <ReviewStatusBadge status={section.review_status} />}
+                      </div>
                       <div className="text-xs text-[#888888] mt-1">
                         Pages {chunk.page_start}-{chunk.page_end} • {chunk.page_count} pages • retries {chunk.retry_count}
                       </div>
@@ -358,6 +390,14 @@ export default function DocumentDetails() {
                     </div>
                     <div className="flex items-center gap-2">
                       <div className="text-sm font-medium">{chunk.status}</div>
+                      {section && (
+                        <button
+                          onClick={() => navigate(`/workspace/${document.id}?sectionId=${section.id}`)}
+                          className="px-3 py-1 rounded-lg bg-[#E8F0EB] hover:bg-[#dce9e0] text-xs font-medium text-[#355846]"
+                        >
+                          Review
+                        </button>
+                      )}
                       <button
                         onClick={async () => {
                           if (!document) return;
@@ -389,7 +429,8 @@ export default function DocumentDetails() {
                   <div className="text-xs text-[#6A8776] mt-3">Stage: {chunk.current_stage} • {Math.round(chunk.progress_percent)}%</div>
                   {chunk.error_log && <div className="mt-2 text-xs text-red-600">{chunk.error_log}</div>}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 

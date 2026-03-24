@@ -10,8 +10,12 @@ import {
   AlignLeft,
   History,
   Lock,
+  Flag,
+  Unlock,
+  CheckCircle,
 } from 'lucide-react';
-import { ManuscriptSection, SectionStatus, BreakType, draftApi } from '../lib/api';
+import { ManuscriptSection, SectionStatus, BreakType, ReviewStatus, draftApi } from '../lib/api';
+import { ActionState } from '../pages/ManuscriptWorkspace';
 
 const STATUS_STYLES: Record<SectionStatus, string> = {
   pending: 'bg-yellow-100 text-yellow-800',
@@ -27,6 +31,22 @@ const STATUS_LABELS: Record<SectionStatus, string> = {
   locked: 'Locked',
 };
 
+function ReviewStatusBadge({ status }: { status: ReviewStatus }) {
+  const base = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium';
+  switch (status) {
+    case 'PENDING':
+      return <span className={`${base} bg-yellow-50 text-yellow-700`}>Awaiting Review</span>;
+    case 'REVIEWED':
+      return <span className={`${base} bg-orange-50 text-orange-700`}><Flag size={10} /> Flagged</span>;
+    case 'APPROVED':
+      return <span className={`${base} bg-green-100 text-green-700`}><CheckCircle size={10} /> QA Approved</span>;
+    case 'LOCKED':
+      return <span className={`${base} bg-gray-200 text-gray-700`}><Lock size={10} /> QA Locked</span>;
+    default:
+      return null;
+  }
+}
+
 interface SectionCardProps {
   section: ManuscriptSection;
   isFirst: boolean;
@@ -35,6 +55,11 @@ interface SectionCardProps {
   onUpdate: (updated: ManuscriptSection) => void;
   onMove: (direction: 'up' | 'down') => void;
   onOpenHistory: (sectionId: string) => void;
+  onReviewAction: (type: 'approve' | 'lock') => void;
+  onFlagUnlockSubmit: (note: string) => void;
+  actionState: ActionState | null;
+  setActionState: (state: ActionState | null) => void;
+  actionLoading: boolean;
 }
 
 export default function SectionCard({
@@ -45,6 +70,11 @@ export default function SectionCard({
   onUpdate,
   onMove,
   onOpenHistory,
+  onReviewAction,
+  onFlagUnlockSubmit,
+  actionState,
+  setActionState,
+  actionLoading,
 }: SectionCardProps) {
   const [editing, setEditing] = useState(false);
   const [editContent, setEditContent] = useState(section.content);
@@ -52,6 +82,7 @@ export default function SectionCard({
   const [saveError, setSaveError] = useState<string | null>(null);
   const isLocked = section.status === 'locked';
   const [actionError, setActionError] = useState<string | null>(null);
+  const [flagInput, setFlagInput] = useState('');
 
   const sourceScrollRef = useRef<HTMLDivElement>(null);
   const editedScrollRef = useRef<HTMLDivElement>(null);
@@ -145,6 +176,9 @@ export default function SectionCard({
   const isModified =
     section.current_version_number !== undefined && section.current_version_number > 1;
 
+  const reviewStatus = section.review_status;
+  const isQALocked = reviewStatus === 'LOCKED';
+
   return (
     <div id={`section-${section.id}`} className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
       {section.break_before === 'chapter' && (
@@ -161,15 +195,15 @@ export default function SectionCard({
       <div className="p-5">
         <div className="flex items-start justify-between gap-3 mb-3">
           <div className="flex items-center gap-2 flex-wrap min-w-0">
-            {section.heading && (
-              <h3 className="font-bold text-base truncate text-[#222222]">{section.heading}</h3>
-            )}
-            {!section.heading && (
+            {section.heading || section.title ? (
+              <h3 className="font-bold text-base truncate text-[#222222]">{section.heading || section.title}</h3>
+            ) : (
               <span className="text-sm text-[#888888]">Section {section.position + 1}</span>
             )}
             <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${STATUS_STYLES[section.status]}`}>
               {STATUS_LABELS[section.status]}
             </span>
+            {reviewStatus && <ReviewStatusBadge status={reviewStatus} />}
             {section.is_appendix && (
               <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-purple-100 text-purple-700">
                 Appendix
@@ -200,6 +234,13 @@ export default function SectionCard({
             </button>
           </div>
         </div>
+
+        {section.flag_note && (
+          <div className="mb-3 flex items-start gap-1.5 text-xs text-orange-700 bg-orange-50 rounded-xl px-3 py-2">
+            <Flag size={11} className="mt-0.5 shrink-0" />
+            <span>{section.flag_note}</span>
+          </div>
+        )}
 
         {splitMode ? (
           <div className="grid grid-cols-2 gap-4">
@@ -308,7 +349,47 @@ export default function SectionCard({
           >
             <AlignLeft size={12} /> Page Break
           </button>
-          {isLocked && (
+
+          <div className="h-4 border-l border-gray-200 mx-1" />
+
+          {(reviewStatus === 'PENDING' || reviewStatus === 'REVIEWED') && (
+            <button
+              disabled={actionLoading}
+              onClick={() => setActionState({ sectionId: section.id, type: 'flag', inputValue: '' })}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-orange-50 hover:bg-orange-100 text-orange-700 disabled:opacity-40"
+            >
+              <Flag size={12} /> Flag
+            </button>
+          )}
+          {reviewStatus !== 'APPROVED' && reviewStatus !== 'LOCKED' && (
+            <button
+              disabled={actionLoading}
+              onClick={() => onReviewAction('approve')}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-green-50 hover:bg-green-100 text-green-700 disabled:opacity-40"
+            >
+              <CheckCircle size={12} /> QA Approve
+            </button>
+          )}
+          {reviewStatus === 'APPROVED' && (
+            <button
+              disabled={actionLoading}
+              onClick={() => onReviewAction('lock')}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-40"
+            >
+              <Lock size={12} /> Lock
+            </button>
+          )}
+          {isQALocked && (
+            <button
+              disabled={actionLoading}
+              onClick={() => setActionState({ sectionId: section.id, type: 'unlock', inputValue: '' })}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-50 hover:bg-blue-100 text-blue-700 disabled:opacity-40"
+            >
+              <Unlock size={12} /> Unlock
+            </button>
+          )}
+
+          {isLocked && !isQALocked && (
             <span className="flex items-center gap-1 text-xs text-gray-400">
               <Lock size={12} /> Locked
             </span>
@@ -320,6 +401,39 @@ export default function SectionCard({
             <History size={12} /> History
           </button>
         </div>
+
+        {actionState && actionState.sectionId === section.id && (
+          <div className="mt-3 bg-gray-50 rounded-xl p-3 space-y-2">
+            <div className="text-xs font-semibold text-[#888888] uppercase tracking-wide">
+              {actionState.type === 'flag' ? 'Flag note' : 'Unlock reason'}
+            </div>
+            <textarea
+              className="w-full border border-gray-200 rounded-lg p-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-[#6A8776]/40"
+              rows={2}
+              placeholder={actionState.type === 'flag' ? 'Describe the issue...' : 'Reason for unlocking...'}
+              value={flagInput}
+              onChange={(e) => setFlagInput(e.target.value)}
+              disabled={actionLoading}
+            />
+            <div className="flex gap-2">
+              <button
+                onClick={() => onFlagUnlockSubmit(flagInput)}
+                disabled={actionLoading}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#222222] text-white disabled:opacity-50"
+              >
+                Submit
+              </button>
+              <button
+                onClick={() => { setActionState(null); setFlagInput(''); }}
+                disabled={actionLoading}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-gray-100 hover:bg-gray-200 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
         {actionError && (
           <div className="mt-2 text-xs text-red-600 bg-red-50 rounded-lg px-3 py-1.5">{actionError}</div>
         )}

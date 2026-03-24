@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Columns2,
@@ -10,6 +10,7 @@ import {
   X,
   RotateCcw,
   Eye,
+  ClipboardCheck,
 } from 'lucide-react';
 
 import Header from '../components/Header';
@@ -40,9 +41,18 @@ const ASSEMBLE_MODES = [
   },
 ];
 
+export interface ActionState {
+  sectionId: string;
+  type: 'flag' | 'unlock';
+  inputValue: string;
+}
+
 export default function ManuscriptWorkspace() {
-  const { id } = useParams<{ id: string }>();
+  const { id, documentId } = useParams<{ id?: string; documentId?: string }>();
+  const docId = documentId || id || '';
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const focusSectionId = searchParams.get('sectionId');
 
   const [document, setDocument] = useState<{ filename: string; status: string } | null>(null);
   const [draft, setDraft] = useState<ManuscriptDraft | null>(null);
@@ -64,15 +74,18 @@ export default function ManuscriptWorkspace() {
   const [assembleError, setAssembleError] = useState<string | null>(null);
   const [assembleSuccess, setAssembleSuccess] = useState(false);
 
+  const [actionState, setActionState] = useState<ActionState | null>(null);
+  const [actionLoading, setActionLoading] = useState(false);
+
   const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const load = useCallback(async () => {
-    if (!id) return;
-    localStorage.setItem('lastWorkspaceDocId', id);
+    if (!docId) return;
+    localStorage.setItem('lastWorkspaceDocId', docId);
     try {
       const [docData, draftData] = await Promise.all([
-        api.getDocument(id),
-        draftApi.getDraft(id),
+        api.getDocument(docId),
+        draftApi.getDraft(docId),
       ]);
       setDocument({ filename: docData.filename, status: docData.status });
       setDraft(draftData);
@@ -84,11 +97,20 @@ export default function ManuscriptWorkspace() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [docId]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (focusSectionId && sections.length > 0) {
+      const el = window.document.getElementById(`section-${focusSectionId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  }, [focusSectionId, sections]);
 
   const scrollToSection = (sectionId: string) => {
     const el = window.document.getElementById(`section-${sectionId}`);
@@ -150,12 +172,12 @@ export default function ManuscriptWorkspace() {
   };
 
   const handleAssemble = async () => {
-    if (!id) return;
+    if (!docId) return;
     setAssembling(true);
     setAssembleError(null);
     setAssembleSuccess(false);
     try {
-      await draftApi.assembleDraft(id, assembleMode);
+      await draftApi.assembleDraft(docId, assembleMode);
       setAssembleSuccess(true);
       setTimeout(() => {
         setAssembleOpen(false);
@@ -165,6 +187,41 @@ export default function ManuscriptWorkspace() {
       setAssembleError(err instanceof Error ? err.message : 'Assembly failed');
     } finally {
       setAssembling(false);
+    }
+  };
+
+  const performReviewAction = async (sectionId: string, type: 'approve' | 'lock') => {
+    setActionLoading(true);
+    try {
+      if (type === 'approve') await api.approveSection(sectionId);
+      else await api.lockSection(sectionId);
+      await load();
+    } catch {
+      window.alert(`Failed to ${type} section.`);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const performFlagOrUnlock = async (note: string) => {
+    if (!actionState) return;
+    if (!note.trim()) {
+      window.alert(`Please enter a ${actionState.type === 'flag' ? 'flag note' : 'unlock reason'}.`);
+      return;
+    }
+    setActionLoading(true);
+    try {
+      if (actionState.type === 'flag') {
+        await api.flagSection(actionState.sectionId, note.trim());
+      } else {
+        await api.unlockSection(actionState.sectionId, note.trim());
+      }
+      setActionState(null);
+      await load();
+    } catch {
+      window.alert(`Failed to ${actionState.type} section.`);
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -181,7 +238,7 @@ export default function ManuscriptWorkspace() {
       <main className="flex-1 flex flex-col items-center justify-center gap-4">
         <p className="text-sm text-red-600">{error || 'Draft not found.'}</p>
         <button
-          onClick={() => navigate(`/documents/${id}`)}
+          onClick={() => navigate(`/documents/${docId}`)}
           className="px-4 py-2 rounded-xl bg-[#222222] text-white text-sm"
         >
           Back to Document
@@ -210,7 +267,7 @@ export default function ManuscriptWorkspace() {
             >
               <BookText size={13} className="shrink-0 text-[#6A8776]" />
               <span className="truncate text-[#222222]">
-                {section.heading || `Section ${idx + 1}`}
+                {section.heading || section.title || `Section ${idx + 1}`}
               </span>
               <ChevronRight size={12} className="shrink-0 text-[#aaa] group-hover:text-[#6A8776] ml-auto" />
             </button>
@@ -220,115 +277,113 @@ export default function ManuscriptWorkspace() {
         <div className="flex-1 flex flex-col overflow-hidden">
           <div className="bg-white border-b border-gray-100 px-4 py-3 flex items-center gap-3 flex-wrap shrink-0">
             <button
-              onClick={() => navigate(`/documents/${id}`)}
-              className="flex items-center gap-1.5 text-sm text-[#888888] hover:text-[#222222]"
+              onClick={() => navigate(`/documents/${docId}`)}
+              className="flex items-center gap-1.5 text-sm text-[#888888] hover:text-[#222222] transition-colors"
             >
               <ArrowLeft size={15} /> Back
             </button>
-            <div className="h-5 w-px bg-gray-200" />
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-[#888888]">Draft:</span>
-              <span className="font-medium capitalize">{draft.status}</span>
-              <span className="text-[#888888]">•</span>
-              <span className="text-[#888888]">
-                {approvedCount}/{sections.length} approved
-              </span>
-            </div>
-            <div className="ml-auto flex items-center gap-2 flex-wrap">
-              <button
-                onClick={() => setSplitMode((v) => !v)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm font-medium transition-colors ${
-                  splitMode
-                    ? 'bg-[#222222] text-white'
-                    : 'bg-gray-100 hover:bg-gray-200 text-[#222222]'
-                }`}
-              >
-                {splitMode ? <AlignLeft size={15} /> : <Columns2 size={15} />}
-                {splitMode ? 'Single View' : 'Split View'}
-              </button>
-              <button
-                onClick={() => setAssembleOpen(true)}
-                className="px-4 py-1.5 rounded-xl bg-[#6A8776] text-white text-sm font-medium hover:bg-[#5a7366]"
-              >
-                Assemble Draft
-              </button>
-              <button
-                onClick={() => navigate(`/documents/${id}/preview`)}
-                className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#222222] text-white text-sm font-medium hover:bg-[#333]"
-              >
-                <Eye size={14} /> Proceed to Preview
-              </button>
-            </div>
+            <div className="h-4 border-l border-gray-200" />
+            <span className="text-sm text-[#888888]">
+              {approvedCount} / {sections.length} approved
+            </span>
+            <div className="flex-1" />
+            <button
+              onClick={() => navigate('/review')}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#E8F0EB] text-[#6A8776] hover:bg-[#d5e6da] transition-colors"
+            >
+              <ClipboardCheck size={13} /> Review Queue
+            </button>
+            <button
+              onClick={() => setSplitMode((v) => !v)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors ${
+                splitMode
+                  ? 'bg-[#222222] text-white'
+                  : 'bg-gray-100 text-[#444444] hover:bg-gray-200'
+              }`}
+            >
+              {splitMode ? <AlignLeft size={13} /> : <Columns2 size={13} />}
+              {splitMode ? 'Single' : 'Split View'}
+            </button>
+            <button
+              onClick={() => navigate(`/documents/${docId}/preview`)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-gray-100 hover:bg-gray-200 transition-colors"
+            >
+              <Eye size={13} /> Preview
+            </button>
+            <button
+              onClick={() => setAssembleOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#6A8776] text-white hover:bg-[#5a7366] transition-colors"
+            >
+              Assemble Draft
+            </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto px-4 py-6 space-y-4">
-            {sections.length === 0 && (
-              <div className="text-sm text-[#888888] text-center py-16">
-                No sections found in this draft.
-              </div>
-            )}
+          <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-4">
             {sections.map((section, idx) => (
-              <SectionCard
-                key={section.id}
-                section={section}
-                isFirst={idx === 0}
-                isLast={idx === sections.length - 1}
-                splitMode={splitMode}
-                onUpdate={handleSectionUpdate}
-                onMove={(dir) => handleMove(section.id, dir)}
-                onOpenHistory={openHistory}
-              />
+              <div key={section.id} ref={(el) => { sectionRefs.current[section.id] = el; }}>
+                <SectionCard
+                  section={section}
+                  isFirst={idx === 0}
+                  isLast={idx === sections.length - 1}
+                  splitMode={splitMode}
+                  onUpdate={handleSectionUpdate}
+                  onMove={(dir) => handleMove(section.id, dir)}
+                  onOpenHistory={openHistory}
+                  onReviewAction={(type) => performReviewAction(section.id, type)}
+                  onFlagUnlockSubmit={performFlagOrUnlock}
+                  actionState={actionState?.sectionId === section.id ? actionState : null}
+                  setActionState={setActionState}
+                  actionLoading={actionLoading}
+                />
+              </div>
             ))}
           </div>
         </div>
       </div>
 
       {historyOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end">
-          <div className="absolute inset-0 bg-black/20" onClick={closeHistory} />
-          <div className="relative w-full max-w-md bg-white shadow-xl flex flex-col h-full">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-end md:items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-md max-h-[80vh] flex flex-col shadow-xl">
+            <div className="flex items-center justify-between p-5 border-b border-gray-100">
               <h2 className="font-bold text-base">Version History</h2>
-              <button onClick={closeHistory} className="p-1 rounded-lg hover:bg-gray-100">
-                <X size={18} />
+              <button onClick={closeHistory} className="text-[#888888] hover:text-[#222222]">
+                <X size={20} />
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {historyLoading && (
-                <div className="flex items-center gap-2 text-sm text-[#888888]">
-                  <Loader2 size={14} className="animate-spin" /> Loading…
+                <div className="flex items-center justify-center py-8 text-[#888888] gap-2">
+                  <Loader2 size={16} className="animate-spin" /> Loading history…
                 </div>
               )}
               {!historyLoading && historyVersions.length === 0 && (
-                <div className="text-sm text-[#888888]">No version history available.</div>
+                <p className="text-sm text-center text-[#888888] py-8">No version history available.</p>
               )}
-              {historyVersions.map((version) => (
-                <div
-                  key={version.id}
-                  className="border border-gray-100 rounded-2xl p-4 space-y-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-xs text-[#888888]">
-                      v{version.version_number} •{' '}
-                      {new Date(version.created_at).toLocaleString()}
-                      {version.is_original && (
-                        <span className="ml-2 px-1.5 py-0.5 rounded bg-gray-100 text-gray-500 text-xs">
-                          Original
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      onClick={() => restoreVersion(version)}
-                      disabled={historyRestoring === version.id}
-                      className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium bg-[#E8F0EB] text-[#355846] hover:bg-[#dce9e0] disabled:opacity-50"
-                    >
-                      <RotateCcw size={11} />
-                      {historyRestoring === version.id ? 'Restoring…' : 'Restore'}
-                    </button>
+              {historyVersions.map((v) => (
+                <div key={v.id} className="border border-gray-100 rounded-2xl p-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-semibold text-[#888888]">
+                      Version {v.version_number}
+                    </span>
+                    <span className="text-xs text-[#aaa]">
+                      {new Date(v.created_at).toLocaleString()}
+                    </span>
                   </div>
-                  <div className="text-sm text-[#444444] whitespace-pre-wrap line-clamp-4 bg-[#F8F8F8] rounded-xl p-2">
-                    {version.content}
-                  </div>
+                  <p className="text-sm text-[#222222] whitespace-pre-wrap line-clamp-4 mb-3">
+                    {v.content}
+                  </p>
+                  <button
+                    onClick={() => restoreVersion(v)}
+                    disabled={!!historyRestoring}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-gray-100 hover:bg-gray-200 disabled:opacity-50"
+                  >
+                    {historyRestoring === v.id ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <RotateCcw size={12} />
+                    )}
+                    Restore
+                  </button>
                 </div>
               ))}
             </div>
@@ -337,17 +392,12 @@ export default function ManuscriptWorkspace() {
       )}
 
       {assembleOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/30" onClick={() => !assembling && setAssembleOpen(false)} />
-          <div className="relative bg-white rounded-3xl shadow-xl w-full max-w-lg p-8 space-y-6">
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-end md:items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-md shadow-xl p-6 space-y-5">
             <div className="flex items-center justify-between">
-              <h2 className="font-bold text-xl">Assemble Draft</h2>
-              <button
-                onClick={() => setAssembleOpen(false)}
-                disabled={assembling}
-                className="p-1.5 rounded-xl hover:bg-gray-100 disabled:opacity-50"
-              >
-                <X size={18} />
+              <h2 className="font-bold text-base">Assemble Draft</h2>
+              <button onClick={() => setAssembleOpen(false)} className="text-[#888888] hover:text-[#222222]">
+                <X size={20} />
               </button>
             </div>
             <p className="text-sm text-[#888888]">

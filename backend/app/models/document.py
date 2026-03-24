@@ -305,6 +305,9 @@ class ManuscriptSection(Base):
     section_type = Column(String, default="body", nullable=False)
     title = Column(String, nullable=True)
     review_status = Column(Enum(ReviewStatus), default=ReviewStatus.pending, nullable=False)
+    approval_status = Column(Enum(ApprovalStatus), default=ApprovalStatus.pending, nullable=False)
+    flag_note = Column(Text, nullable=True)
+    lock_reason = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 

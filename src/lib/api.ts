@@ -130,6 +130,58 @@ export interface DocumentDetail extends DocumentSummary {
   } | null;
 }
 
+export type ReviewStatus = 'PENDING' | 'REVIEWED' | 'APPROVED' | 'LOCKED';
+export type ApprovalStatus = 'PENDING' | 'REVIEWED' | 'APPROVED' | 'LOCKED';
+
+export interface ManuscriptSection {
+  id: string;
+  draft_id: string;
+  chunk_id?: string | null;
+  part_id?: string | null;
+  section_order: number;
+  section_type: string;
+  title?: string | null;
+  review_status: ReviewStatus;
+  approval_status?: ApprovalStatus | null;
+  flag_note?: string | null;
+  lock_reason?: string | null;
+  chunk_index?: number | null;
+  chunk_stage?: string | null;
+  chunk_status?: string | null;
+  version_count: number;
+  created_at: string;
+  updated_at: string;
+  current_content?: string | null;
+  current_version_number?: number | null;
+}
+
+export interface ReviewQueueItem extends ManuscriptSection {
+  document_id: string;
+  document_filename: string;
+}
+
+export interface GlobalReviewQueue {
+  items: ReviewQueueItem[];
+  total: number;
+  approved_count: number;
+}
+
+export interface DocumentReviewQueue {
+  document_id: string;
+  filename: string;
+  draft_id?: string;
+  sections: ManuscriptSection[];
+  total: number;
+  approved_count?: number;
+}
+
+export interface AssembleWarning {
+  warning: true;
+  pending_review_count: number;
+  total_sections: number;
+  message: string;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
 
@@ -231,6 +283,41 @@ export const api = {
   cancelJob: (jobId: string) =>
     request<{ status: string }>(`/api/v1/documents/jobs/${jobId}/cancel`, {
       method: 'POST',
+    }),
+  getGlobalReviewQueue: () => request<GlobalReviewQueue>('/api/v1/review-queue'),
+  getDocumentReviewQueue: (documentId: string) =>
+    request<DocumentReviewQueue>(`/api/v1/documents/${documentId}/review-queue`),
+  flagSection: (sectionId: string, note: string) =>
+    request<ManuscriptSection>(`/api/v1/sections/${sectionId}/flag`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note }),
+    }),
+  approveSection: (sectionId: string) =>
+    request<{ section_id: string; review_status: string }>(`/api/v1/sections/${sectionId}/approve`, {
+      method: 'POST',
+    }),
+  lockSection: (sectionId: string) =>
+    request<{ section_id: string; review_status: string }>(`/api/v1/sections/${sectionId}/lock`, {
+      method: 'POST',
+    }),
+  unlockSection: (sectionId: string, reason: string) =>
+    request<ManuscriptSection>(`/api/v1/sections/${sectionId}/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    }),
+  getSection: (sectionId: string) =>
+    request<ManuscriptSection>(`/api/v1/sections/${sectionId}`),
+  getDraftSections: (draftId: string) =>
+    request<ManuscriptSection[]>(`/api/v1/drafts/${draftId}/sections`),
+  getDraftStatus: (documentId: string) =>
+    request<{ has_draft: boolean; draft_id?: string; status?: string; section_count?: number; pending?: number; reviewed?: number; approved?: number; locked?: number }>(`/api/v1/documents/${documentId}/draft/status`),
+  updateSection: (sectionId: string, content: string, editNote?: string) =>
+    request<ManuscriptSection>(`/api/v1/sections/${sectionId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, edit_note: editNote }),
     }),
 };
 

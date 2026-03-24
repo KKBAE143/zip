@@ -13,6 +13,7 @@ import MergeAssistant from './pages/MergeAssistant';
 import Documents from './pages/Documents';
 import DocumentDetails from './pages/DocumentDetails';
 import DocumentPreview from './pages/DocumentPreview';
+import ReviewQueue from './pages/ReviewQueue';
 import ManuscriptWorkspace from './pages/ManuscriptWorkspace';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { FileText, LogIn } from 'lucide-react';
@@ -96,7 +97,8 @@ export default function App() {
                 <Route path="/documents" element={<Documents />} />
                 <Route path="/documents/:id" element={<DocumentDetails />} />
                 <Route path="/documents/:id/preview" element={<DocumentPreview />} />
-                <Route path="/workspace/:id" element={<ManuscriptWorkspace />} />
+                <Route path="/review" element={<ReviewQueue />} />
+                <Route path="/workspace/:documentId" element={<ManuscriptWorkspace />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </div>

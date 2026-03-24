@@ -9,6 +9,7 @@ import {
   FileUp,
   Download,
   BookOpen,
+  ClipboardCheck
 } from 'lucide-react';
 
 export default function Sidebar() {
@@ -21,6 +22,7 @@ export default function Sidebar() {
     { icon: FileUp, path: '/upload', label: 'Upload', end: true },
     { icon: FileText, path: '/documents', label: 'Documents', end: false },
     { icon: Download, path: '/merge', label: 'Merge', end: true },
+    { icon: ClipboardCheck, path: '/review', label: 'Review Queue', end: true },
   ];
 
   const goToWorkspace = () => {
@@ -97,8 +99,8 @@ export default function Sidebar() {
             end={item.end}
             className={({ isActive }) =>
               `flex flex-col items-center justify-center w-16 h-16 rounded-xl transition-all duration-200 ${
-                isActive
-                  ? 'text-[#222222]'
+                isActive 
+                  ? 'text-[#222222]' 
                   : 'text-[#888888] hover:text-[#222222]'
               }`
             }
@@ -116,7 +118,7 @@ export default function Sidebar() {
           <BookOpen size={24} className="mb-1" />
           <span className="text-[10px] font-medium">Workspace</span>
         </button>
-        <button
+        <button 
           onClick={logOut}
           className="flex flex-col items-center justify-center w-16 h-16 rounded-xl text-[#888888] hover:text-[#222222] transition-all duration-200"
         >
