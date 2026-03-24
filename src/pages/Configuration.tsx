@@ -218,6 +218,18 @@ export default function Configuration() {
                 </label>
               </div>
 
+              {document?.latest_job?.status === 'IN_PROGRESS' && (
+                <div className="p-4 rounded-xl bg-blue-50 border border-blue-100 text-sm text-blue-700 flex items-center justify-between">
+                  <span>A processing job is already running for this document.</span>
+                  <button
+                    onClick={() => navigate(`/documents/${id}`)}
+                    className="ml-4 underline font-medium hover:text-blue-900"
+                  >
+                    View Progress
+                  </button>
+                </div>
+              )}
+
               <div className="flex justify-end gap-3 pt-4">
                 <button
                   onClick={() => navigate(`/documents/${id}`)}
@@ -227,10 +239,10 @@ export default function Configuration() {
                 </button>
                 <button
                   onClick={handleSubmit}
-                  disabled={saving}
+                  disabled={saving || document?.latest_job?.status === 'IN_PROGRESS'}
                   className="px-5 py-3 rounded-xl bg-[#222222] text-white font-medium hover:bg-[#333] disabled:opacity-60"
                 >
-                  {saving ? 'Starting...' : 'Start Processing'}
+                  {saving ? 'Starting...' : document?.latest_job?.status === 'IN_PROGRESS' ? 'Already processing' : 'Start Processing'}
                 </button>
               </div>
             </div>

@@ -14,12 +14,18 @@ export default function Upload() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ id: string; page_count: number } | null>(null);
   const [backendUnavailable, setBackendUnavailable] = useState(false);
+  const [largeFileWarning, setLargeFileWarning] = useState(false);
 
   const handleFile = async (nextFile: File) => {
     setError(null);
+    setLargeFileWarning(false);
     if (!nextFile.name.toLowerCase().endsWith('.pdf')) {
       setError('Please upload a PDF file.');
       return;
+    }
+
+    if (nextFile.size > 100 * 1024 * 1024) {
+      setLargeFileWarning(true);
     }
 
     setFile(nextFile);
@@ -53,6 +59,14 @@ export default function Upload() {
             <div className="mb-6 p-4 bg-red-50 border border-red-100 rounded-xl flex items-start gap-3 text-red-800">
               <AlertCircle className="shrink-0 mt-0.5" size={20} />
               <span className="text-sm">{error}</span>
+            </div>
+          )}
+
+          {largeFileWarning && (
+            <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-3 text-amber-800">
+              <AlertCircle className="shrink-0 mt-0.5" size={20} />
+              <span className="text-sm flex-1">This file is larger than 100 MB — processing may take a while.</span>
+              <button onClick={() => setLargeFileWarning(false)} className="text-amber-600 hover:text-amber-800 text-lg leading-none">&times;</button>
             </div>
           )}
 

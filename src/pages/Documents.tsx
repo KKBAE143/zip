@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FileText } from 'lucide-react';
+import { FileText, Loader2 } from 'lucide-react';
 
 import Header from '../components/Header';
 import BackendUnavailableNotice from '../components/BackendUnavailableNotice';
@@ -9,6 +9,25 @@ import { api, DocumentSummary, isBackendUnavailableError } from '../lib/api';
 
 function formatDate(value: string) {
   return new Date(value).toLocaleString();
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const map: Record<string, { label: string; className: string; spin?: boolean }> = {
+    MERGE_READY: { label: 'Merge Ready', className: 'bg-green-100 text-green-700' },
+    PROCESSING: { label: 'Processing', className: 'bg-blue-100 text-blue-700', spin: true },
+    QUEUED: { label: 'Queued', className: 'bg-yellow-100 text-yellow-700' },
+    FAILED: { label: 'Failed', className: 'bg-red-100 text-red-700' },
+    UPLOADED: { label: 'Uploaded', className: 'bg-gray-100 text-gray-600' },
+    ARCHIVED: { label: 'Archived', className: 'bg-gray-100 text-gray-500' },
+  };
+  const entry = map[status];
+  if (!entry) return <span className="text-sm text-[#666666]">{status}</span>;
+  return (
+    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${entry.className}`}>
+      {entry.spin && <Loader2 size={10} className="animate-spin" />}
+      {entry.label}
+    </span>
+  );
 }
 
 export default function Documents() {
@@ -128,7 +147,7 @@ export default function Documents() {
                     <tr key={document.id} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
                       <td className="py-4 font-semibold text-[#222222]">{document.filename}</td>
                       <td className="py-4 text-sm text-[#666666]">{document.page_count || 0}</td>
-                      <td className="py-4 text-sm">{document.status}</td>
+                      <td className="py-4 text-sm"><StatusBadge status={document.status} /></td>
                       <td className="py-4 text-sm text-[#666666]">{document.latest_job?.stage_name || 'Waiting'}</td>
                       <td className="py-4 text-sm text-[#666666]">{document.part_count}</td>
                       <td className="py-4 text-sm text-[#666666]">{formatDate(document.updated_at)}</td>

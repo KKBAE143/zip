@@ -41,6 +41,7 @@ export default function DocumentDetails() {
   const [previewTitle, setPreviewTitle] = useState('');
   const [previewQuery, setPreviewQuery] = useState('');
   const [selectedChunkIds, setSelectedChunkIds] = useState<string[]>([]);
+  const [bulkStageKey, setBulkStageKey] = useState('extract');
   const previewRef = React.useRef<HTMLDivElement | null>(null);
 
   const searchParams = new URLSearchParams(location.search);
@@ -290,9 +291,9 @@ export default function DocumentDetails() {
               </div>
               <div className="mb-4 flex gap-3">
                 <select
-                  id="bulk-stage-key"
                   className="px-3 py-2 rounded-xl border border-gray-200 bg-white text-sm"
-                  defaultValue="extract"
+                  value={bulkStageKey}
+                  onChange={(e) => setBulkStageKey(e.target.value)}
                 >
                   <option value="extract">From Extract</option>
                   <option value="clean_pass_1">From Cleanup</option>
@@ -302,8 +303,7 @@ export default function DocumentDetails() {
                   onClick={async () => {
                     if (!document || selectedChunkIds.length === 0) return;
                     try {
-                      const stageKey = (document.getElementById('bulk-stage-key') as HTMLSelectElement | null)?.value || 'extract';
-                      await api.rerunChunks(document.id, selectedChunkIds, stageKey);
+                      await api.rerunChunks(document.id, selectedChunkIds, bulkStageKey);
                       const [chunkData, eventData, artifactData, mergeData, docData] = await Promise.all([
                         api.getChunks(document.id),
                         api.getEvents(document.id),

@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "predev": "[ -f .env ] || cp .env.example .env",
     "dev": "vite --port=5000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
