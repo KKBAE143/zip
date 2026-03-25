@@ -275,6 +275,68 @@ WEIRD_BULLETS_RE = re.compile(r"[•●◦▪■◆◇▶►▸▹➤➜➔]+")
 MULTISPACE_RE = re.compile(r"[ \t]{2,}")
 MULTIBLANK_RE = re.compile(r"\n{3,}")
 
+PERSONAL_DATA_RE = [
+    re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"),
+    re.compile(r"(?:ph\.?\s*(?:no\.?|num\.?|number)?\s*[:;]?\s*|phone\s*[:;]\s*|mobile\s*[:;]\s*|contact\s*[:;]\s*)[\+]?\d[\d\s\-]{7,14}", re.I),
+    re.compile(r"(?<!\d)\d{10}(?!\d)"),
+]
+
+NUMBER_EMOJI_MAP = {
+    "1\u20e3": "1.", "2\u20e3": "2.", "3\u20e3": "3.", "4\u20e3": "4.",
+    "5\u20e3": "5.", "6\u20e3": "6.", "7\u20e3": "7.", "8\u20e3": "8.",
+    "9\u20e3": "9.", "\U0001f51f": "10.",
+}
+NUMBER_EMOJI_RE = re.compile("|".join(re.escape(k) for k in NUMBER_EMOJI_MAP))
+
+TEXT_FUSION_RE = re.compile(r"([a-z])([A-Z])")
+DIGIT_LETTER_RE = re.compile(r"(\d)([A-Za-z])")
+LETTER_DIGIT_RE = re.compile(r"([a-z])(\d)")
+
+PIPE_TABLE_RE = re.compile(r"^\s*\|.+\|.+\|\s*$")
+
+CHAT_DROP_PATTERNS = [
+    re.compile(r"\bi read the manual\b", re.I),
+    re.compile(r"\bfrom my end i want\b", re.I),
+    re.compile(r"\bas of now i work\b", re.I),
+    re.compile(r"\bsoon gonna leave\b", re.I),
+    re.compile(r"\bin that mention what is for what\b", re.I),
+    re.compile(r"\bthat'?s exactly the mindset\b", re.I),
+    re.compile(r"\byou'?re thinking like a\b", re.I),
+    re.compile(r"\blet'?s design this upgrade\b", re.I),
+    re.compile(r"\bgreat choice[!.]?\s*starting with\b", re.I),
+    re.compile(r"\bnext,\s*would you like me to create\b", re.I),
+    re.compile(r"\bwould you like me to create section\b", re.I),
+    re.compile(r"\bthis next section will be your secret\b", re.I),
+    re.compile(r"\bif you want,?\s*i'?ll now make you\b", re.I),
+    re.compile(r"\byess please[!.]?\b", re.I),
+    re.compile(r"\bspot on[!.]?\b", re.I),
+    re.compile(r"\b-\s*let'?s roll[!.]?\b", re.I),
+    re.compile(r"\b-\s*great choice[!.]?\b", re.I),
+    re.compile(r"\bkaladhar\s*[-–]\s*we'?re now building\b", re.I),
+    re.compile(r"\bit'?ll make you unbeatable\b", re.I),
+    re.compile(r"\byour clients will never need a second opinion\b", re.I),
+    re.compile(r"\bonce we create this,? you'?ll have\b", re.I),
+    re.compile(r"\bword\s*\+\s*pdf version\b", re.I),
+    re.compile(r"\bwhich do you prefer\b", re.I),
+    re.compile(r"\bconfirm these\s*\d*\s*final details\b", re.I),
+    re.compile(r"\bfinal structure[:\s]*['\"]?platinum\b", re.I),
+    re.compile(r"\bplanned structure inside the file\b", re.I),
+    re.compile(r"\bfront page setup\b.*edition\b", re.I),
+    re.compile(r"\blayout selection option\b", re.I),
+    re.compile(r"\bformat plan\b", re.I),
+    re.compile(r"\bplacement order\b", re.I),
+    re.compile(r"\bthis will be your professional toolbook\b", re.I),
+    re.compile(r"\bmaster dietitian daily clinical bible\b", re.I),
+    re.compile(r"\bdiet modification master manual\b", re.I),
+    re.compile(r"\bnavath\s*kaladhar\b", re.I),
+    re.compile(r"\bnavathkaladhar\b", re.I),
+]
+
+KNOWN_TABLE_HEADERS = [
+    re.compile(r"condition\s*/\s*key nutrition focus\s*/\s*supportive nutrients", re.I),
+    re.compile(r"foods to include\s*/\s*foods to avoid\s*/\s*clinical tips", re.I),
+]
+
 HEADING_PATTERNS = [
     re.compile(r"^\s*SECTION\s+\d+[:\-\s].*$", re.I),
     re.compile(r"^\s*CHAPTER\s+\d+[:\-\s].*$", re.I),
@@ -509,6 +571,24 @@ def content_items_from_dict(data: List[Dict[str, Any]]) -> List[ContentItem]:
     return result
 
 
+def _replace_number_emoji(m: "re.Match[str]") -> str:
+    return NUMBER_EMOJI_MAP.get(m.group(0), m.group(0))
+
+
+def fix_text_fusion(text: str) -> str:
+    text = TEXT_FUSION_RE.sub(r"\1 \2", text)
+    text = DIGIT_LETTER_RE.sub(r"\1 \2", text)
+    text = LETTER_DIGIT_RE.sub(r"\1 \2", text)
+    return text
+
+
+def strip_personal_data(line: str) -> str:
+    for pat in PERSONAL_DATA_RE:
+        line = pat.sub("", line)
+    line = MULTISPACE_RE.sub(" ", line).strip()
+    return line
+
+
 def normalize_line(line: str) -> str:
     line = line.replace("\u00a0", " ")
     line = line.replace("\u2018", "'")
@@ -521,8 +601,10 @@ def normalize_line(line: str) -> str:
     line = line.replace("\u200d", "")
     line = line.replace("\ufffe", "")
     line = line.replace("\ufffd", "")
+    line = NUMBER_EMOJI_RE.sub(_replace_number_emoji, line)
     line = EMOJI_RE.sub("", line)
     line = WEIRD_BULLETS_RE.sub("-", line)
+    line = strip_personal_data(line)
     line = MULTISPACE_RE.sub(" ", line).strip()
     return line
 
@@ -556,6 +638,16 @@ def should_drop_line(line: str) -> bool:
     if lower in {"yes", "yess", "perfect", "excellent", "done"}:
         return True
 
+    if PIPE_TABLE_RE.match(line):
+        return True
+
+    if re.match(r"^\d{1,2}\.\s*$", line.strip()):
+        return True
+
+    for pat in CHAT_DROP_PATTERNS:
+        if pat.search(line):
+            return True
+
     return False
 
 
@@ -568,9 +660,17 @@ def is_heading(line: str) -> bool:
     return False
 
 
+def _is_known_table_header(line: str) -> bool:
+    for pat in KNOWN_TABLE_HEADERS:
+        if pat.search(line):
+            return True
+    return False
+
+
 def clean_page_text(text: str) -> str:
     raw_lines = text.splitlines()
     kept_lines: List[str] = []
+    seen_table_headers: set = set()
 
     for raw in raw_lines:
         line = normalize_line(raw)
@@ -581,6 +681,14 @@ def clean_page_text(text: str) -> str:
 
         if should_drop_line(line):
             continue
+
+        line = fix_text_fusion(line)
+
+        if _is_known_table_header(line):
+            key = re.sub(r"\s+", " ", line.lower().strip())
+            if key in seen_table_headers:
+                continue
+            seen_table_headers.add(key)
 
         kept_lines.append(line)
 

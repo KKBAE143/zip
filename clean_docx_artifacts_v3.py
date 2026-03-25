@@ -12,11 +12,7 @@ from docx.text.paragraph import Paragraph
 
 INPUT_FOLDER = Path("output_book_markers_200_cleaned")
 OUTPUT_FOLDER = Path("clean_manuscript_v3")
-TARGET_FILES = [
-    "textbook_part_01.docx",
-    "textbook_part_12.docx",
-    "textbook_part_15.docx",
-]
+TARGET_FILES = [f"textbook_part_{i:02d}.docx" for i in range(1, 16)]
 
 PART01_SENTENCE_DROP_PATTERNS = [
     re.compile(r"\badd another section\b", re.I),
@@ -177,6 +173,68 @@ DROP_EXACT = {
 
 INLINE_ARTIFACT_REGEXES = [re.compile(pattern, re.IGNORECASE) for pattern in INLINE_ARTIFACT_PATTERNS]
 
+PERSONAL_DATA_RE = [
+    re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"),
+    re.compile(r"(?:ph\.?\s*(?:no\.?|num\.?|number)?\s*[:;]?\s*|phone\s*[:;]\s*|mobile\s*[:;]\s*|contact\s*[:;]\s*)[\+]?\d[\d\s\-]{7,14}", re.I),
+    re.compile(r"(?<!\d)\d{10}(?!\d)"),
+]
+
+CHAT_DROP_PATTERNS_V3 = [
+    re.compile(r"\bi read the manual\b", re.I),
+    re.compile(r"\bfrom my end i want\b", re.I),
+    re.compile(r"\bas of now i work\b", re.I),
+    re.compile(r"\bsoon gonna leave\b", re.I),
+    re.compile(r"\bin that mention what is for what\b", re.I),
+    re.compile(r"\bthat'?s exactly the mindset\b", re.I),
+    re.compile(r"\byou'?re thinking like a lead clinical\b", re.I),
+    re.compile(r"\blet'?s design this upgrade\b", re.I),
+    re.compile(r"\bgreat choice[!.]?\s*starting with\b", re.I),
+    re.compile(r"\bnext,\s*would you like me to create\b", re.I),
+    re.compile(r"\bwould you like me to create section\b", re.I),
+    re.compile(r"\bthis next section will be your secret\b", re.I),
+    re.compile(r"\bif you want,?\s*i'?ll now make you\b", re.I),
+    re.compile(r"\byess please[!.]?\b", re.I),
+    re.compile(r"\bspot on[!.]?\b", re.I),
+    re.compile(r"\b-\s*let'?s roll[!.]?\b", re.I),
+    re.compile(r"\b-\s*great choice[!.]?\b", re.I),
+    re.compile(r"\bkaladhar\s*[-–]\s*we'?re now building\b", re.I),
+    re.compile(r"\bit'?ll make you unbeatable\b", re.I),
+    re.compile(r"\byour clients will never need a second opinion\b", re.I),
+    re.compile(r"\bonce we create this,? you'?ll have\b", re.I),
+    re.compile(r"\bword\s*\+\s*pdf version\b", re.I),
+    re.compile(r"\bwhich do you prefer\b", re.I),
+    re.compile(r"\bconfirm these\s*\d*\s*final details\b", re.I),
+    re.compile(r"\bfinal structure[:\s]*['\"]?platinum\b", re.I),
+    re.compile(r"\bplanned structure inside the file\b", re.I),
+    re.compile(r"\bfront page setup\b.*edition\b", re.I),
+    re.compile(r"\blayout selection option\b", re.I),
+    re.compile(r"\bformat plan\b", re.I),
+    re.compile(r"\bplacement order\b", re.I),
+    re.compile(r"\bthis will be your professional toolbook\b", re.I),
+    re.compile(r"\bmaster dietitian daily clinical bible\b", re.I),
+    re.compile(r"\bdiet modification master manual\b", re.I),
+    re.compile(r"\bnavath\s*kaladhar\b", re.I),
+    re.compile(r"\bnavathkaladhar\b", re.I),
+]
+
+PIPE_TABLE_RE_V3 = re.compile(r"^\s*\|.+\|.+\|\s*$")
+
+NUMBER_EMOJI_MAP_V3 = {
+    "1\u20e3": "1.", "2\u20e3": "2.", "3\u20e3": "3.", "4\u20e3": "4.",
+    "5\u20e3": "5.", "6\u20e3": "6.", "7\u20e3": "7.", "8\u20e3": "8.",
+    "9\u20e3": "9.", "\U0001f51f": "10.",
+}
+NUMBER_EMOJI_RE_V3 = re.compile("|".join(re.escape(k) for k in NUMBER_EMOJI_MAP_V3))
+
+TEXT_FUSION_RE_V3 = re.compile(r"([a-z])([A-Z])")
+DIGIT_LETTER_RE_V3 = re.compile(r"(\d)([A-Za-z])")
+LETTER_DIGIT_RE_V3 = re.compile(r"([a-z])(\d)")
+
+KNOWN_TABLE_HEADER_RE_V3 = [
+    re.compile(r"condition\s*/\s*key nutrition focus\s*/\s*supportive nutrients", re.I),
+    re.compile(r"foods to include\s*/\s*foods to avoid\s*/\s*clinical tips", re.I),
+]
+
 FRAGMENT_SPLIT_RE = re.compile(
     r"\n+"
     r"|(?<=[.!?])\s+"
@@ -199,8 +257,31 @@ def iter_blocks(doc: DocxDocumentType):
             yield Table(child, doc)
 
 
+def _replace_number_emoji_v3(m: "re.Match") -> str:
+    return NUMBER_EMOJI_MAP_V3.get(m.group(0), m.group(0))
+
+
+def _strip_personal_data(text: str) -> str:
+    for pat in PERSONAL_DATA_RE:
+        text = pat.sub("", text)
+    text = re.sub(r"[ \t]{2,}", " ", text).strip()
+    return text
+
+
+def _fix_text_fusion(text: str) -> str:
+    text = TEXT_FUSION_RE_V3.sub(r"\1 \2", text)
+    text = DIGIT_LETTER_RE_V3.sub(r"\1 \2", text)
+    text = LETTER_DIGIT_RE_V3.sub(r"\1 \2", text)
+    return text
+
+
+_STANDALONE_NUMBER_RE_V3 = re.compile(r"^\d{1,2}\.\s*$")
+
+
 def normalize_fragment(text: str) -> str:
     text = text.replace("\xa0", " ")
+    text = NUMBER_EMOJI_RE_V3.sub(_replace_number_emoji_v3, text)
+    text = _strip_personal_data(text)
     text = re.sub(r"\s+", " ", text).strip()
     return text
 
@@ -212,9 +293,20 @@ def is_artifact_fragment(text: str) -> bool:
     if candidate.lower() in DROP_EXACT:
         return True
 
+    if _STANDALONE_NUMBER_RE_V3.match(candidate):
+        return True
+
+    if PIPE_TABLE_RE_V3.match(candidate):
+        return True
+
     for regex in INLINE_ARTIFACT_REGEXES:
         if regex.search(candidate):
             return True
+
+    for pat in CHAT_DROP_PATTERNS_V3:
+        if pat.search(candidate):
+            return True
+
     return False
 
 
@@ -242,6 +334,7 @@ def clean_text_block(text: str, is_part01: bool = False) -> str:
             cleaned = " ".join(sentence_bits).strip()
             if not cleaned:
                 continue
+        cleaned = _fix_text_fusion(cleaned)
         kept_fragments.append(cleaned)
 
     return "\n".join(kept_fragments)
@@ -253,12 +346,28 @@ def add_clean_paragraph(dst: DocxDocumentType, text: str, is_part01: bool = Fals
         dst.add_paragraph(cleaned)
 
 
-def add_clean_table(dst: DocxDocumentType, table: Table, is_part01: bool = False) -> None:
+def _is_table_header_row(cells: list) -> bool:
+    joined = " / ".join(c for c in cells if c)
+    for pat in KNOWN_TABLE_HEADER_RE_V3:
+        if pat.search(joined):
+            return True
+    return False
+
+
+def add_clean_table(dst: DocxDocumentType, table: Table, is_part01: bool = False, seen_headers: set = None) -> None:
+    if seen_headers is None:
+        seen_headers = set()
     cleaned_rows = []
     for row in table.rows:
         cleaned_cells = [clean_text_block(cell.text, is_part01=is_part01) for cell in row.cells]
-        if any(cell.strip() for cell in cleaned_cells):
-            cleaned_rows.append(cleaned_cells)
+        if not any(cell.strip() for cell in cleaned_cells):
+            continue
+        if _is_table_header_row(cleaned_cells):
+            key = re.sub(r"\s+", " ", " / ".join(c for c in cleaned_cells if c).lower().strip())
+            if key in seen_headers:
+                continue
+            seen_headers.add(key)
+        cleaned_rows.append(cleaned_cells)
 
     if not cleaned_rows:
         return
@@ -274,21 +383,30 @@ def clean_file(input_path: Path, output_path: Path) -> None:
     src = Document(str(input_path))
     dst = Document()
     is_part01 = input_path.name == "textbook_part_01.docx"
+    seen_headers: set = set()
 
     for block in iter_blocks(src):
         if isinstance(block, Paragraph):
             add_clean_paragraph(dst, block.text, is_part01=is_part01)
         elif isinstance(block, Table):
-            add_clean_table(dst, block, is_part01=is_part01)
+            add_clean_table(dst, block, is_part01=is_part01, seen_headers=seen_headers)
 
     dst.save(str(output_path))
 
 
 def main() -> None:
+    OUTPUT_FOLDER.mkdir(exist_ok=True)
+    processed = 0
     for file_name in TARGET_FILES:
-        clean_file(INPUT_FOLDER / file_name, OUTPUT_FOLDER / file_name)
-
-    print("Surgical v3 cleaning complete.")
+        input_path = INPUT_FOLDER / file_name
+        if not input_path.exists():
+            print(f"  SKIP (not found): {file_name}")
+            continue
+        output_path = OUTPUT_FOLDER / file_name
+        print(f"  Cleaning {file_name}...")
+        clean_file(input_path, output_path)
+        processed += 1
+    print(f"Surgical v3 cleaning complete. Processed {processed} file(s).")
 
 
 if __name__ == "__main__":

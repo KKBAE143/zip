@@ -463,7 +463,7 @@ def download_part(part_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/parts/{part_id}/preview")
-def preview_part(part_id: str, db: Session = Depends(get_db), q: str | None = Query(default=None), limit: int = Query(default=40, ge=1, le=200)):
+def preview_part(part_id: str, db: Session = Depends(get_db), q: str | None = Query(default=None), limit: int = Query(default=5000, ge=1, le=50000)):
     part = db.query(ExportPart).filter(ExportPart.id == part_id).first()
     if not part:
         raise HTTPException(status_code=404, detail="Part not found.")
@@ -472,11 +472,29 @@ def preview_part(part_id: str, db: Session = Depends(get_db), q: str | None = Qu
     from docx import Document as DocxDocument
 
     doc = DocxDocument(part.local_docx_path)
-    paragraphs = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+    from docx.oxml.table import CT_Tbl
+    from docx.oxml.text.paragraph import CT_P
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph as DocxParagraph
+
+    lines: list[str] = []
+    for child in doc.element.body.iterchildren():
+        if isinstance(child, CT_P):
+            para = DocxParagraph(child, doc)
+            text = para.text.strip()
+            if text:
+                lines.append(text)
+        elif isinstance(child, CT_Tbl):
+            tbl = Table(child, doc)
+            for row in tbl.rows:
+                row_text = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
+                if row_text:
+                    lines.append(row_text)
+
     if q:
         lowered = q.lower()
-        paragraphs = [p for p in paragraphs if lowered in p.lower()]
-    return {"lines": paragraphs[:limit], "total": len(paragraphs)}
+        lines = [line for line in lines if lowered in line.lower()]
+    return {"lines": lines[:limit], "total": len(lines)}
 
 
 @router.post("/{document_id}/merge", response_model=MergeResponse)

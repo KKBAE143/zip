@@ -45,7 +45,7 @@ export default function DocumentPreview() {
       setDocument(data);
       const resolvedPartId = partId || data.parts[0]?.id || '';
       if (resolvedPartId) {
-        const response = await fetch(`${api.baseUrl}/api/v1/documents/parts/${resolvedPartId}/preview?q=${encodeURIComponent(query)}`);
+        const response = await fetch(`${api.baseUrl}/api/v1/documents/parts/${resolvedPartId}/preview?q=${encodeURIComponent(query)}&limit=5000`);
         const previewData = await response.json();
         setPreview(previewData);
         if (!partId && data.parts[0]?.id) {
