@@ -239,9 +239,10 @@ def run_pipeline(document_id: str, job_id: str, db: Session) -> Dict[str, Any]:
         from app.services.chapter_detector import check_table_safety, detect_chapter_boundaries, group_chapters_into_chunks
 
         boundaries = detect_chapter_boundaries(pdf, start_page, end_page)
+        chapter_boundary_pages = {b.page for b in boundaries}
         chapter_groups = group_chapters_into_chunks(boundaries, start_page, end_page, config.pages_per_docx)
         split_points = [grp[0] for grp in chapter_groups[1:]]
-        adjusted_splits = check_table_safety(pdf, split_points)
+        adjusted_splits = check_table_safety(pdf, split_points, chapter_boundary_pages)
         if len(adjusted_splits) == len(chapter_groups) - 1:
             rebuilt = []
             for i, (cs, ce, ct) in enumerate(chapter_groups):

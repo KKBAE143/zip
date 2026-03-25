@@ -139,22 +139,34 @@ def group_chapters_into_chunks(
     result = []
     cur_start = None
     cur_end = None
-    cur_title = None
+    cur_first_title = None
+    cur_last_title = None
     cur_size = 0
 
     for ch_start, ch_end, title in chapters:
         ch_size = ch_end - ch_start + 1
         if cur_start is None:
-            cur_start, cur_end, cur_title, cur_size = ch_start, ch_end, title, ch_size
+            cur_start, cur_end = ch_start, ch_end
+            cur_first_title, cur_last_title = title, title
+            cur_size = ch_size
         elif cur_size + ch_size <= max_pages:
             cur_end = ch_end
+            cur_last_title = title
             cur_size += ch_size
         else:
-            result.append((cur_start, cur_end, cur_title or ""))
-            cur_start, cur_end, cur_title, cur_size = ch_start, ch_end, title, ch_size
+            first = cur_first_title or ""
+            last = cur_last_title or ""
+            label = f"{first} \u2013 {last}" if first != last and first and last else (first or last)
+            result.append((cur_start, cur_end, label))
+            cur_start, cur_end = ch_start, ch_end
+            cur_first_title, cur_last_title = title, title
+            cur_size = ch_size
 
     if cur_start is not None:
-        result.append((cur_start, cur_end, cur_title or ""))
+        first = cur_first_title or ""
+        last = cur_last_title or ""
+        label = f"{first} \u2013 {last}" if first != last and first and last else (first or last)
+        result.append((cur_start, cur_end, label))
 
     final = []
     for s, e, t in result:
@@ -163,20 +175,29 @@ def group_chapters_into_chunks(
             final.append((s, e, t))
         else:
             cursor = s
-            first = True
+            first_chunk = True
             while cursor <= e:
                 chunk_end = min(e, cursor + max_pages - 1)
-                final.append((cursor, chunk_end, t if first else f"{t} (continued)"))
+                final.append((cursor, chunk_end, t if first_chunk else f"{t} (continued)"))
                 cursor = chunk_end + 1
-                first = False
+                first_chunk = False
 
     return final
 
 
-def check_table_safety(pdf, split_pages: List[int]) -> List[int]:
+def check_table_safety(
+    pdf,
+    split_pages: List[int],
+    chapter_boundary_pages: set = None,
+) -> List[int]:
+    if chapter_boundary_pages is None:
+        chapter_boundary_pages = set()
     adjusted = []
     for sp in split_pages:
         safe_page = sp
+        if sp in chapter_boundary_pages:
+            adjusted.append(safe_page)
+            continue
         if 1 < sp <= len(pdf):
             try:
                 prev_page = pdf[sp - 2]
@@ -191,7 +212,9 @@ def check_table_safety(pdf, split_pages: List[int]) -> List[int]:
                         else:
                             table_top = first_table.rect.y0 / (curr_page.rect.height or 1.0)
                         if table_top < 0.1:
-                            safe_page = min(sp + 1, len(pdf))
+                            nudged = min(sp + 1, len(pdf))
+                            if nudged not in chapter_boundary_pages:
+                                safe_page = nudged
             except Exception:
                 pass
         adjusted.append(safe_page)
