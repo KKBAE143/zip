@@ -29,6 +29,7 @@ from app.models.document import (
     MergeStatus,
     PartStatus,
     ProjectEventLog,
+    SplitMode,
 )
 
 ROOT_DIR = Path(settings.PROJECT_ROOT)
@@ -234,25 +235,61 @@ def run_pipeline(document_id: str, job_id: str, db: Session) -> Dict[str, Any]:
     log_event(db, document_id, "Chunk planning started", stage_key="plan")
 
     chunk_ranges = []
-    page_cursor = start_page
-    chunk_index = 1
-    while page_cursor <= end_page:
-        chunk_end = min(end_page, page_cursor + config.pages_per_docx - 1)
-        chunk = Chunk(
-            document_id=document_id,
-            chunk_index=chunk_index,
-            page_start=page_cursor,
-            page_end=chunk_end,
-            page_count=chunk_end - page_cursor + 1,
-            status=ChunkStatus.queued,
-            current_stage="planned",
-        )
-        db.add(chunk)
-        db.commit()
-        db.refresh(chunk)
-        chunk_ranges.append(chunk)
-        chunk_index += 1
-        page_cursor = chunk_end + 1
+    if config.split_mode in (SplitMode.chapters, SplitMode.hybrid):
+        from app.services.chapter_detector import check_table_safety, detect_chapter_boundaries, group_chapters_into_chunks
+
+        boundaries = detect_chapter_boundaries(pdf, start_page, end_page)
+        chapter_groups = group_chapters_into_chunks(boundaries, start_page, end_page, config.pages_per_docx)
+        split_points = [grp[0] for grp in chapter_groups[1:]]
+        adjusted_splits = check_table_safety(pdf, split_points)
+        if len(adjusted_splits) == len(chapter_groups) - 1:
+            rebuilt = []
+            for i, (cs, ce, ct) in enumerate(chapter_groups):
+                if i < len(chapter_groups) - 1:
+                    new_end = max(cs, adjusted_splits[i] - 1)
+                else:
+                    new_end = ce
+                rebuilt.append((max(cs, start_page), min(new_end, end_page), ct))
+            chapter_groups = rebuilt
+        chunk_index = 1
+        for ch_start, ch_end, ch_title in chapter_groups:
+            if ch_start > ch_end or ch_start > end_page:
+                continue
+            chunk = Chunk(
+                document_id=document_id,
+                chunk_index=chunk_index,
+                page_start=ch_start,
+                page_end=ch_end,
+                page_count=ch_end - ch_start + 1,
+                status=ChunkStatus.queued,
+                current_stage="planned",
+                chapter_title=ch_title or None,
+            )
+            db.add(chunk)
+            db.commit()
+            db.refresh(chunk)
+            chunk_ranges.append(chunk)
+            chunk_index += 1
+    else:
+        page_cursor = start_page
+        chunk_index = 1
+        while page_cursor <= end_page:
+            chunk_end = min(end_page, page_cursor + config.pages_per_docx - 1)
+            chunk = Chunk(
+                document_id=document_id,
+                chunk_index=chunk_index,
+                page_start=page_cursor,
+                page_end=chunk_end,
+                page_count=chunk_end - page_cursor + 1,
+                status=ChunkStatus.queued,
+                current_stage="planned",
+            )
+            db.add(chunk)
+            db.commit()
+            db.refresh(chunk)
+            chunk_ranges.append(chunk)
+            chunk_index += 1
+            page_cursor = chunk_end + 1
 
     document.status = DocumentStatus.planned
     db.commit()

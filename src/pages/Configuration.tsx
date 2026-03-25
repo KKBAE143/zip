@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Info, Loader2, ChevronRight } from 'lucide-react';
+import { Info, Loader2, ChevronRight, ChevronDown, ChevronUp } from 'lucide-react';
 
 import BackendUnavailableNotice from '../components/BackendUnavailableNotice';
 import Header from '../components/Header';
@@ -73,6 +73,9 @@ export default function Configuration() {
   const [documents, setDocuments] = useState<Array<{ id: string; filename: string }>>([]);
   const [backendUnavailable, setBackendUnavailable] = useState(false);
   const [cloneSource, setCloneSource] = useState('');
+  const [chapterBoundaries, setChapterBoundaries] = useState<Array<{ page: number; title: string; confidence: number }> | null>(null);
+  const [chapterPreviewLoading, setChapterPreviewLoading] = useState(false);
+  const [chapterPreviewOpen, setChapterPreviewOpen] = useState(false);
   const [config, setConfig] = useState({
     book_title: '',
     split_mode: 'pages',
@@ -161,6 +164,23 @@ export default function Configuration() {
   };
 
   const isProcessing = document?.latest_job?.status === 'IN_PROGRESS';
+  const isChapterMode = config.split_mode === 'chapters' || config.split_mode === 'hybrid';
+
+  const handlePreviewChapters = async () => {
+    if (!id) return;
+    setChapterPreviewLoading(true);
+    setChapterBoundaries(null);
+    try {
+      const result = await api.previewChapters(id);
+      setChapterBoundaries(result.boundaries);
+      setChapterPreviewOpen(true);
+    } catch (previewError) {
+      console.error(previewError);
+      setError('Could not detect chapters. Make sure the document has been uploaded.');
+    } finally {
+      setChapterPreviewLoading(false);
+    }
+  };
 
   return (
     <main className="flex-1 flex flex-col h-full overflow-hidden">
@@ -245,8 +265,12 @@ export default function Configuration() {
 
                   <div>
                     <label className="block text-sm font-medium text-[#333] mb-1.5">
-                      Pages per output file
-                      <FieldHint text="Each DOCX file will contain this many source pages. 150–250 is recommended. Smaller numbers = more files but faster processing per chunk." />
+                      {isChapterMode ? 'Max pages per output file' : 'Pages per output file'}
+                      <FieldHint text={
+                        isChapterMode
+                          ? 'In chapter mode this is the maximum size for a single output file. The pipeline tries to keep full chapters together and only splits if a chapter exceeds this limit.'
+                          : 'Each DOCX file will contain this many source pages. 150–250 is recommended. Smaller numbers = more files but faster processing per chunk.'
+                      } />
                     </label>
                     <div className="flex items-center gap-3">
                       <input
@@ -260,10 +284,60 @@ export default function Configuration() {
                       <span className="text-sm text-[#888]">pages per file</span>
                     </div>
                     <p className="text-xs text-[#888] mt-1.5">
-                      Your {document?.page_count?.toLocaleString()} page document will produce approximately{' '}
-                      <strong>{Math.ceil((config.end_page - config.start_page + 1) / config.pages_per_docx)}</strong> output files.
+                      {isChapterMode
+                        ? 'Chapters will be grouped together up to this page limit. The estimated file count depends on the chapters detected in your PDF.'
+                        : <>Your {document?.page_count?.toLocaleString()} page document will produce approximately{' '}
+                          <strong>{Math.ceil((config.end_page - config.start_page + 1) / config.pages_per_docx)}</strong> output files.</>
+                      }
                     </p>
                   </div>
+
+                  {isChapterMode && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={handlePreviewChapters}
+                        disabled={chapterPreviewLoading}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#6A8776] text-[#6A8776] text-sm font-medium hover:bg-[#E8F0EB] disabled:opacity-50"
+                      >
+                        {chapterPreviewLoading ? (
+                          <><Loader2 size={14} className="animate-spin" /> Scanning for chapters…</>
+                        ) : (
+                          <>Preview detected chapters</>
+                        )}
+                      </button>
+
+                      {chapterBoundaries !== null && (
+                        <div className="mt-3">
+                          <button
+                            type="button"
+                            onClick={() => setChapterPreviewOpen((v) => !v)}
+                            className="flex items-center gap-1.5 text-sm font-medium text-[#333] mb-2"
+                          >
+                            {chapterPreviewOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                            {chapterBoundaries.length} chapter{chapterBoundaries.length !== 1 ? 's' : ''} detected
+                          </button>
+                          {chapterPreviewOpen && (
+                            <div className="rounded-xl border border-gray-100 overflow-hidden">
+                              {chapterBoundaries.length === 0 ? (
+                                <div className="px-4 py-3 text-sm text-[#888]">No chapters detected. The pipeline will fall back to page-count splitting.</div>
+                              ) : (
+                                <div className="divide-y divide-gray-100 max-h-64 overflow-y-auto">
+                                  {chapterBoundaries.map((b) => (
+                                    <div key={b.page} className="flex items-baseline gap-3 px-4 py-2.5">
+                                      <span className="text-xs text-[#aaa] shrink-0 w-14 text-right">p.{b.page}</span>
+                                      <span className="text-sm text-[#333] truncate flex-1">{b.title}</span>
+                                      <span className="text-xs text-[#aaa] shrink-0">{Math.round(b.confidence * 100)}%</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </Section>
 
                 <div className="border-t border-gray-100" />

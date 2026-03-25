@@ -181,6 +181,7 @@ class Chunk(Base):
     raw_text_path = Column(String, nullable=True)
     cleaned_text_path = Column(String, nullable=True)
     output_part_path = Column(String, nullable=True)
+    chapter_title = Column(String, nullable=True)
     started_at = Column(DateTime, nullable=True)
     finished_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

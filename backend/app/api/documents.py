@@ -305,11 +305,43 @@ def get_document_chunks(document_id: str, db: Session = Depends(get_db)):
             "raw_text_path": chunk.raw_text_path,
             "cleaned_text_path": chunk.cleaned_text_path,
             "output_part_path": chunk.output_part_path,
+            "chapter_title": chunk.chapter_title,
             "started_at": chunk.started_at,
             "finished_at": chunk.finished_at,
         }
         for chunk in document.chunks
     ]
+
+
+@router.post("/{document_id}/preview-chapters")
+def preview_chapters(document_id: str, db: Session = Depends(get_db)):
+    import fitz
+
+    from app.services.chapter_detector import detect_chapter_boundaries
+
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    if not document.local_storage_path or not Path(document.local_storage_path).exists():
+        raise HTTPException(status_code=404, detail="Source PDF not found.")
+
+    config = db.query(DocumentConfig).filter(DocumentConfig.document_id == document_id).first()
+    start_page = config.start_page if config else 1
+    end_page = config.end_page if config else (document.page_count or 10000)
+
+    try:
+        pdf = fitz.open(document.local_storage_path)
+        total_pages = len(pdf)
+        end_page = min(end_page, total_pages)
+        boundaries = detect_chapter_boundaries(pdf, start_page, end_page, max_pages=500)
+        pdf.close()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Chapter detection failed: {exc}") from exc
+
+    return {
+        "boundaries": [{"page": b.page, "title": b.title, "confidence": round(b.confidence, 2)} for b in boundaries],
+        "total": len(boundaries),
+    }
 
 
 @router.get("/{document_id}/events")

@@ -38,6 +38,12 @@ A full-stack PDF-to-DOCX manuscript conversion platform with AI-powered text cle
 └── firebase-applet-config.json  # Firebase config
 ```
 
+## Core Pipeline Services
+
+- `backend/app/services/chapter_detector.py` — Chapter boundary detection using PyMuPDF font-size analysis and heading pattern matching. Provides `detect_chapter_boundaries()`, `group_chapters_into_chunks()`, `check_table_safety()`. Used when `split_mode` is `chapters` or `hybrid`.
+- `backend/app/services/manuscript_pipeline.py` — Main pipeline: chunk planning (page-count or chapter-aware), extraction, cleanup, DOCX generation, merge support, final assembly with front matter.
+- `backend/app/services/manuscript_assembler.py` — Draft assembly, section management, review workflow.
+
 ## Key Configuration
 
 - Frontend runs on port **5000** (required for Replit webview)

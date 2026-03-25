@@ -51,6 +51,7 @@ export interface ChunkInfo {
   raw_text_path?: string | null;
   cleaned_text_path?: string | null;
   output_part_path?: string | null;
+  chapter_title?: string | null;
   started_at?: string | null;
   finished_at?: string | null;
 }
@@ -264,6 +265,11 @@ export const api = {
       method: 'DELETE',
     }),
   getChunks: (id: string) => request<ChunkInfo[]>(`/api/v1/documents/${id}/chunks`),
+  previewChapters: (id: string) =>
+    request<{ boundaries: Array<{ page: number; title: string; confidence: number }>; total: number }>(
+      `/api/v1/documents/${id}/preview-chapters`,
+      { method: 'POST' },
+    ),
   getEvents: (id: string) => request<EventLog[]>(`/api/v1/documents/${id}/events`),
   getArtifacts: (id: string) => request<ArtifactInfo[]>(`/api/v1/documents/${id}/artifacts`),
   getMergeValidation: (id: string) => request<MergeValidation>(`/api/v1/documents/${id}/merge-validation`),

@@ -395,6 +395,9 @@ export default function DocumentDetails() {
                       </div>
                       <div className="text-xs text-[#888888] mt-1">
                         Pages {chunk.page_start}-{chunk.page_end} • {chunk.page_count} pages • retries {chunk.retry_count}
+                        {chunk.chapter_title && (
+                          <span className="ml-2 text-[#6A8776] font-medium">— {chunk.chapter_title}</span>
+                        )}
                       </div>
                       </div>
                     </div>
