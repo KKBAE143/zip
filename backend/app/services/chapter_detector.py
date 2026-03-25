@@ -185,37 +185,57 @@ def group_chapters_into_chunks(
     return final
 
 
+def _page_starts_with_table_continuation(pdf, page_num: int) -> bool:
+    """Return True if page_num (1-based) starts with a table that appears to
+    continue from the previous page (table top is within the top 10% of the
+    page AND the previous page also ends with a table)."""
+    if page_num < 2 or page_num > len(pdf):
+        return False
+    try:
+        prev_page = pdf[page_num - 2]
+        curr_page = pdf[page_num - 1]
+        tables_curr = curr_page.find_tables()
+        if not tables_curr:
+            return False
+        tables_prev = prev_page.find_tables()
+        if not tables_prev:
+            return False
+        first_table = tables_curr[0]
+        if hasattr(first_table, "bbox"):
+            table_top = first_table.bbox[1] / (curr_page.rect.height or 1.0)
+        else:
+            table_top = first_table.rect.y0 / (curr_page.rect.height or 1.0)
+        return table_top < 0.1
+    except Exception:
+        return False
+
+
 def check_table_safety(
     pdf,
     split_pages: List[int],
     chapter_boundary_pages: set = None,
 ) -> List[int]:
+    """Advance each split boundary past any table-continuation pages.
+
+    Nudging stops at a chapter boundary page so we never cross into the
+    next chapter during the adjustment loop.  The chapter boundary itself
+    is still checked for table continuations; if it is one we leave the
+    split at the boundary rather than crossing it (the alternative of
+    merging chunks is handled at a higher level).
+    """
     if chapter_boundary_pages is None:
         chapter_boundary_pages = set()
     adjusted = []
     for sp in split_pages:
         safe_page = sp
-        if sp in chapter_boundary_pages:
-            adjusted.append(safe_page)
-            continue
-        if 1 < sp <= len(pdf):
-            try:
-                prev_page = pdf[sp - 2]
-                curr_page = pdf[sp - 1]
-                tables_curr = curr_page.find_tables()
-                if tables_curr:
-                    tables_prev = prev_page.find_tables()
-                    if tables_prev:
-                        first_table = tables_curr[0]
-                        if hasattr(first_table, "bbox"):
-                            table_top = first_table.bbox[1] / (curr_page.rect.height or 1.0)
-                        else:
-                            table_top = first_table.rect.y0 / (curr_page.rect.height or 1.0)
-                        if table_top < 0.1:
-                            nudged = min(sp + 1, len(pdf))
-                            if nudged not in chapter_boundary_pages:
-                                safe_page = nudged
-            except Exception:
-                pass
+        candidate = sp
+        while _page_starts_with_table_continuation(pdf, candidate):
+            next_candidate = min(candidate + 1, len(pdf))
+            if next_candidate == candidate:
+                break
+            if next_candidate in chapter_boundary_pages:
+                break
+            candidate = next_candidate
+        safe_page = candidate
         adjusted.append(safe_page)
     return adjusted
