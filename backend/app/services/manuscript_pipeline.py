@@ -245,11 +245,18 @@ def run_pipeline(document_id: str, job_id: str, db: Session) -> Dict[str, Any]:
         if len(adjusted_splits) == len(chapter_groups) - 1:
             rebuilt = []
             for i, (cs, ce, ct) in enumerate(chapter_groups):
+                if i == 0:
+                    new_start = cs
+                else:
+                    new_start = adjusted_splits[i - 1]
                 if i < len(chapter_groups) - 1:
-                    new_end = max(cs, adjusted_splits[i] - 1)
+                    new_end = adjusted_splits[i] - 1
                 else:
                     new_end = ce
-                rebuilt.append((max(cs, start_page), min(new_end, end_page), ct))
+                new_start = max(new_start, start_page)
+                new_end = min(new_end, end_page)
+                if new_start <= new_end:
+                    rebuilt.append((new_start, new_end, ct))
             chapter_groups = rebuilt
         chunk_index = 1
         for ch_start, ch_end, ch_title in chapter_groups:

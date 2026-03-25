@@ -307,35 +307,54 @@ export default function Configuration() {
                         )}
                       </button>
 
-                      {chapterBoundaries !== null && (
-                        <div className="mt-3">
-                          <button
-                            type="button"
-                            onClick={() => setChapterPreviewOpen((v) => !v)}
-                            className="flex items-center gap-1.5 text-sm font-medium text-[#333] mb-2"
-                          >
-                            {chapterPreviewOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                            {chapterBoundaries.length} chapter{chapterBoundaries.length !== 1 ? 's' : ''} detected
-                          </button>
-                          {chapterPreviewOpen && (
-                            <div className="rounded-xl border border-gray-100 overflow-hidden">
-                              {chapterBoundaries.length === 0 ? (
-                                <div className="px-4 py-3 text-sm text-[#888]">No chapters detected. The pipeline will fall back to page-count splitting.</div>
-                              ) : (
-                                <div className="divide-y divide-gray-100 max-h-64 overflow-y-auto">
-                                  {chapterBoundaries.map((b) => (
-                                    <div key={b.page} className="flex items-baseline gap-3 px-4 py-2.5">
-                                      <span className="text-xs text-[#aaa] shrink-0 w-14 text-right">p.{b.page}</span>
-                                      <span className="text-sm text-[#333] truncate flex-1">{b.title}</span>
-                                      <span className="text-xs text-[#aaa] shrink-0">{Math.round(b.confidence * 100)}%</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
+                      {chapterBoundaries !== null && (() => {
+                        const totalPages = config.end_page - config.start_page + 1;
+                        let estimatedFiles: number;
+                        if (chapterBoundaries.length === 0) {
+                          estimatedFiles = Math.ceil(totalPages / config.pages_per_docx);
+                        } else {
+                          const avgChapterPages = totalPages / chapterBoundaries.length;
+                          const chaptersPerFile = Math.max(1, Math.floor(config.pages_per_docx / avgChapterPages));
+                          estimatedFiles = Math.ceil(chapterBoundaries.length / chaptersPerFile);
+                        }
+                        return (
+                          <div className="mt-3">
+                            <div className="flex items-center justify-between mb-2">
+                              <button
+                                type="button"
+                                onClick={() => setChapterPreviewOpen((v) => !v)}
+                                className="flex items-center gap-1.5 text-sm font-medium text-[#333]"
+                              >
+                                {chapterPreviewOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                                {chapterBoundaries.length} chapter{chapterBoundaries.length !== 1 ? 's' : ''} detected
+                              </button>
+                              <span className="text-xs text-[#888]">
+                                ~<strong>{estimatedFiles}</strong> output file{estimatedFiles !== 1 ? 's' : ''} estimated
+                              </span>
                             </div>
-                          )}
-                        </div>
-                      )}
+                            {chapterPreviewOpen && (
+                              <div className="rounded-xl border border-gray-100 overflow-hidden">
+                                {chapterBoundaries.length === 0 ? (
+                                  <div className="px-4 py-3 text-sm text-[#888]">No chapters detected. The pipeline will fall back to page-count splitting.</div>
+                                ) : (
+                                  <div className="divide-y divide-gray-100 max-h-64 overflow-y-auto">
+                                    {chapterBoundaries.map((b, idx) => {
+                                      const nextPage = idx + 1 < chapterBoundaries.length ? chapterBoundaries[idx + 1].page - 1 : config.end_page;
+                                      return (
+                                        <div key={b.page} className="flex items-baseline gap-3 px-4 py-2.5">
+                                          <span className="text-xs text-[#aaa] shrink-0 w-24 text-right">pp.{b.page}–{nextPage}</span>
+                                          <span className="text-sm text-[#333] truncate flex-1">{b.title}</span>
+                                          <span className="text-xs text-[#aaa] shrink-0">{Math.round(b.confidence * 100)}%</span>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </Section>
