@@ -488,17 +488,72 @@ def merge_document_parts(document: Document, parts: list[ExportPart]) -> Path:
     return merged_path
 
 
-def merge_parts_ordered(document: Document, parts: list[ExportPart]) -> Path:
-    """Merge ExportPart DOCX files in caller-supplied order, preserving formatting."""
+def _build_front_matter_docx(profile, output_path: Path) -> None:
+    """Create a front matter DOCX page from ExportProfile fields."""
+    from docx.shared import Pt
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+    doc = DocxDocument()
+
+    if profile.book_title:
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = p.add_run(profile.book_title)
+        run.bold = True
+        run.font.size = Pt(24)
+
+    if profile.subtitle:
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = p.add_run(profile.subtitle)
+        run.font.size = Pt(16)
+
+    doc.add_paragraph()
+
+    if profile.author:
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = p.add_run(profile.author)
+        run.font.size = Pt(14)
+
+    if profile.institution:
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = p.add_run(profile.institution)
+        run.font.size = Pt(12)
+
+    doc.add_page_break()
+
+    if profile.copyright_text:
+        p = doc.add_paragraph()
+        run = p.add_run(profile.copyright_text)
+        run.font.size = Pt(10)
+        doc.add_page_break()
+
+    doc.save(str(output_path))
+
+
+def merge_parts_ordered(document: Document, parts: list[ExportPart], profile=None) -> Path:
+    """Merge ExportPart DOCX files in caller-supplied order, preserving formatting.
+    If a profile with book_title or author is provided, a front matter page is prepended."""
     if not parts:
         raise ValueError("No parts provided to merge")
 
-    master = DocxDocument(parts[0].local_docx_path)
-    composer = Composer(master)
-    for part in parts[1:]:
-        composer.append(DocxDocument(part.local_docx_path))
-
     merge_dir = get_merge_dir(document.id)
+
+    if profile and (getattr(profile, "book_title", None) or getattr(profile, "author", None)):
+        front_matter_path = merge_dir / f"{document.id}_front_matter.docx"
+        _build_front_matter_docx(profile, front_matter_path)
+        master = DocxDocument(str(front_matter_path))
+        composer = Composer(master)
+        for part in parts:
+            composer.append(DocxDocument(part.local_docx_path))
+    else:
+        master = DocxDocument(parts[0].local_docx_path)
+        composer = Composer(master)
+        for part in parts[1:]:
+            composer.append(DocxDocument(part.local_docx_path))
+
     merged_path = merge_dir / f"{Path(document.filename).stem}_merged.docx"
     composer.save(str(merged_path))
     return merged_path

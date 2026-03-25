@@ -13,7 +13,7 @@ import {
   Settings,
 } from 'lucide-react';
 import Header from '../components/Header';
-import { api, absoluteUrl, DocumentPart, ExportProfile, draftApi } from '../lib/api';
+import { api, absoluteUrl, DocumentPart, ExportProfile, draftApi, ManuscriptSection } from '../lib/api';
 
 interface PartRow {
   part: DocumentPart;
@@ -47,11 +47,32 @@ export default function FinalAssembly() {
       ]);
       setFilename(docData.filename);
       setMergedDocxAvailable(docData.merged_docx_available);
-      setRows(
-        (docData.parts || [])
-          .sort((a, b) => a.part_number - b.part_number)
-          .map((part) => ({ part, excluded: false }))
-      );
+
+      const allParts = (docData.parts || []).sort((a, b) => a.part_number - b.part_number);
+
+      let orderedParts = allParts;
+      try {
+        const draftStatus = await api.getDraftStatus(id);
+        if (draftStatus.has_draft && draftStatus.draft_id) {
+          const sections: ManuscriptSection[] = await api.getDraftSections(draftStatus.draft_id);
+          const sortedSections = sections
+            .filter((s) => s.part_id)
+            .sort((a, b) => (a.section_order ?? 0) - (b.section_order ?? 0));
+          const partOrder = sortedSections.map((s) => s.part_id as string);
+          const partMap = new Map(allParts.map((p) => [p.id, p]));
+          const seenIds = new Set(partOrder);
+          const reordered = partOrder.filter((pid) => partMap.has(pid)).map((pid) => partMap.get(pid)!);
+          const extra = allParts.filter((p) => !seenIds.has(p.id));
+          if (reordered.length > 0) {
+            orderedParts = [...reordered, ...extra];
+          }
+        }
+      } catch {
+        // No draft; keep default sort
+      }
+
+      setRows(orderedParts.map((part) => ({ part, excluded: false })));
+
       if (profileData) {
         setProfile(profileData);
         setBookTitle(profileData.book_title || '');

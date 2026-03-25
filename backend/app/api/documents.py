@@ -481,6 +481,8 @@ def merge_document(document_id: str, merge_request: MergeRequest, db: Session = 
 
 @router.post("/{document_id}/merge-parts", response_model=MergeResponse)
 def merge_parts_endpoint(document_id: str, body: MergeRequest, db: Session = Depends(get_db)):
+    from app.models.document import ExportProfile as ExportProfileModel
+
     document = db.query(Document).filter(Document.id == document_id).first()
     if not document:
         raise HTTPException(status_code=404, detail="Document not found.")
@@ -495,8 +497,10 @@ def merge_parts_endpoint(document_id: str, body: MergeRequest, db: Session = Dep
     if not ordered:
         raise HTTPException(status_code=400, detail="No valid parts to merge.")
 
+    profile = db.query(ExportProfileModel).filter(ExportProfileModel.document_id == document_id).first()
+
     try:
-        merged_path = merge_parts_ordered(document, ordered)
+        merged_path = merge_parts_ordered(document, ordered, profile=profile)
         document.merged_docx_path = str(merged_path)
         db.commit()
     except Exception as exc:
