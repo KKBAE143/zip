@@ -271,10 +271,10 @@ export default function DocumentDetails() {
             <div className="flex items-center justify-between mb-6">
               <h2 className="text-xl font-bold">Generated Parts</h2>
               <button
-                onClick={() => navigate('/merge', { state: { docId: document.id } })}
+                onClick={() => navigate(`/assembly/${document.id}`)}
                 className="text-sm font-medium text-[#6A8776] hover:underline"
               >
-                Open Merge View
+                Open Assembly
               </button>
             </div>
 

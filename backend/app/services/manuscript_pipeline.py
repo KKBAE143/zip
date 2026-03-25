@@ -541,7 +541,14 @@ def merge_parts_ordered(document: Document, parts: list[ExportPart], profile=Non
 
     merge_dir = get_merge_dir(document.id)
 
-    if profile and (getattr(profile, "book_title", None) or getattr(profile, "author", None)):
+    has_front_matter = profile and any([
+        getattr(profile, "book_title", None),
+        getattr(profile, "subtitle", None),
+        getattr(profile, "author", None),
+        getattr(profile, "institution", None),
+        getattr(profile, "copyright_text", None),
+    ])
+    if has_front_matter:
         front_matter_path = merge_dir / f"{document.id}_front_matter.docx"
         _build_front_matter_docx(profile, front_matter_path)
         master = DocxDocument(str(front_matter_path))
