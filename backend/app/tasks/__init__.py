@@ -1,3 +1,3 @@
-from app.tasks.orchestrator import finalize_pipeline_task, process_chunk_task, start_document_pipeline
+from app.tasks.orchestrator import start_document_pipeline, rerun_chunk_background
 
-__all__ = ["start_document_pipeline", "process_chunk_task", "finalize_pipeline_task"]
+__all__ = ["start_document_pipeline", "rerun_chunk_background"]

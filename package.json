@@ -4,11 +4,13 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "predev": "[ -f .env ] || cp .env.example .env",
+    "predev": "node -e \"const fs=require('fs');if(!fs.existsSync('.env'))fs.copyFileSync('.env.example','.env');\"",
     "dev": "vite --port=5000 --host=0.0.0.0",
+    "dev:backend": "cd backend && set PYTHONPATH=.. && venv\\Scripts\\python.exe -m uvicorn app.main:app --host localhost --port 8000 --reload",
+    "dev:all": "concurrently -n VITE,API -c cyan,magenta \"npm run dev\" \"npm run dev:backend\"",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist",
+    "clean": "node -e \"const fs=require('fs');const p='dist';if(fs.existsSync(p))fs.rmSync(p,{recursive:true});\"",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
@@ -36,6 +38,7 @@
     "@types/file-saver": "^2.0.7",
     "@types/node": "^22.14.0",
     "autoprefixer": "^10.4.21",
+    "concurrently": "^9.1.2",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",

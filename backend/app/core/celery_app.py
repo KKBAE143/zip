@@ -1,26 +1,16 @@
-import os
-from celery import Celery
-from app.core.config import settings
+# Celery has been replaced with ThreadPoolExecutor (thread_runner.py) for local dev.
+# This stub exists only to avoid import errors from any remaining references.
 
-# In production this should be REDIS_URL from env
-broker = settings.CELERY_BROKER_URL
-backend = settings.CELERY_RESULT_BACKEND
+class _NoOpCelery:
+    """Stub: background tasks run via thread_runner.py, not Celery."""
 
-celery_app = Celery("document_processor", broker=broker, backend=backend)
+    def task(self, *args, **kwargs):
+        def decorator(fn):
+            return fn
+        return decorator
 
-celery_app.conf.update(
-    task_serializer="json",
-    accept_content=["json"],
-    result_serializer="json",
-    timezone="UTC",
-    enable_utc=True,
-    task_track_started=True,
-    task_time_limit=3600, # 1 hour max
-    worker_prefetch_multiplier=1, # Ensure long tasks don't get stuck behind others
-)
+    def send_task(self, *args, **kwargs):
+        raise RuntimeError("Celery is disabled. Use thread_runner.submit_pipeline_job() instead.")
 
-# Ensure manuscript tasks are registered for the worker.
-celery_app.conf.imports = (
-    "app.tasks.orchestrator",
-)
-celery_app.autodiscover_tasks(["app.tasks"])
+
+celery_app = _NoOpCelery()

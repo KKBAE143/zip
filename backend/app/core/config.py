@@ -18,16 +18,13 @@ class Settings(BaseSettings):
     OUTPUT_DIR: str = str(Path(__file__).resolve().parents[2] / "storage" / "outputs")
     PROJECTS_DIR: str = str(Path(__file__).resolve().parents[2] / "storage" / "projects")
 
-    # Celery & Redis
-    CELERY_BROKER_URL: str = os.environ.get("CELERY_BROKER_URL", "redis://localhost:6379/0")
-    CELERY_RESULT_BACKEND: str = os.environ.get("CELERY_RESULT_BACKEND", "redis://localhost:6379/0")
-
     # External APIs
     GEMINI_API_KEY: str = os.environ.get("GEMINI_API_KEY", "")
 
     class Config:
         case_sensitive = True
         env_file = ".env"
+        extra = "allow"
 
 settings = Settings()
 
