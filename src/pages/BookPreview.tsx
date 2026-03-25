@@ -39,7 +39,7 @@ export default function BookPreview() {
     try {
       const [docData, draftData] = await Promise.all([
         api.getDocument(id),
-        draftApi.getDraft(id),
+        draftApi.ensureDraft(id),
       ]);
       setDocument({ filename: docData.filename });
       setDraft(draftData);

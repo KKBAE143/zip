@@ -1,10 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { BookOpen, CheckCircle, Download, FileText, Flag, Lock, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 
 import Header from '../components/Header';
 import DeleteProjectButton from '../components/DeleteProjectButton';
 import { absoluteUrl, api, ArtifactInfo, ChunkInfo, DocumentDetail, EventLog, ManuscriptSection, MergeValidation, ReviewStatus } from '../lib/api';
+
+const ACTIVE_DOCUMENT_STATUSES = new Set(['QUEUED', 'PROCESSING']);
+const ACTIVE_JOB_STATUSES = new Set(['PENDING', 'IN_PROGRESS']);
 
 function ReviewStatusBadge({ status }: { status: ReviewStatus }) {
   const base = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium';
@@ -64,37 +67,71 @@ export default function DocumentDetails() {
   const searchParams = new URLSearchParams(location.search);
   const jobId = searchParams.get('jobId');
 
+  const loadDocument = useCallback(async (documentId: string) => {
+    const data = await api.getDocument(documentId);
+    setDocument(data);
+    setError(null);
+    return data;
+  }, []);
+
+  const loadChunkTabData = useCallback(async (documentId: string) => {
+    const [chunkData, mergeData, reviewData] = await Promise.all([
+      api.getChunks(documentId),
+      api.getMergeValidation(documentId),
+      api.getDocumentReviewQueue(documentId).catch(() => null),
+    ]);
+
+    setChunks(chunkData);
+    setMergeValidation(mergeData);
+
+    const map: Record<string, ManuscriptSection> = {};
+    if (reviewData?.sections) {
+      for (const section of reviewData.sections) {
+        if (section.chunk_id) {
+          map[section.chunk_id] = section;
+        }
+      }
+    }
+    setChunkSectionMap(map);
+  }, []);
+
+  const loadArtifactsTabData = useCallback(async (documentId: string) => {
+    const artifactData = await api.getArtifacts(documentId);
+    setArtifacts(artifactData);
+  }, []);
+
+  const loadLogsTabData = useCallback(async (documentId: string) => {
+    const eventData = await api.getEvents(documentId);
+    setEvents(eventData);
+  }, []);
+
+  const loadTabData = useCallback(async (documentId: string, tab: 'chunks' | 'artifacts' | 'logs' | 'config') => {
+    if (tab === 'chunks') {
+      await loadChunkTabData(documentId);
+      return;
+    }
+    if (tab === 'artifacts') {
+      await loadArtifactsTabData(documentId);
+      return;
+    }
+    if (tab === 'logs') {
+      await loadLogsTabData(documentId);
+      return;
+    }
+    if (!mergeValidation) {
+      const mergeData = await api.getMergeValidation(documentId);
+      setMergeValidation(mergeData);
+    }
+  }, [loadArtifactsTabData, loadChunkTabData, loadLogsTabData, mergeValidation]);
+
   useEffect(() => {
     if (!id) return;
     let active = true;
 
     const load = async () => {
       try {
-        const data = await api.getDocument(id);
-        const [chunkData, eventData, artifactData, mergeData, reviewData] = await Promise.all([
-          api.getChunks(id),
-          api.getEvents(id),
-          api.getArtifacts(id),
-          api.getMergeValidation(id),
-          api.getDocumentReviewQueue(id).catch(() => null),
-        ]);
-        if (active) {
-          setDocument(data);
-          setChunks(chunkData);
-          setEvents(eventData);
-          setArtifacts(artifactData);
-          setMergeValidation(mergeData);
-          if (reviewData?.sections) {
-            const map: Record<string, ManuscriptSection> = {};
-            for (const section of reviewData.sections) {
-              if (section.chunk_id) {
-                map[section.chunk_id] = section;
-              }
-            }
-            setChunkSectionMap(map);
-          }
-          setError(null);
-        }
+        await loadDocument(id);
+        await loadTabData(id, activeTab);
       } catch (loadError) {
         console.error(loadError);
         if (active) setError('Failed to load project details.');
@@ -104,12 +141,33 @@ export default function DocumentDetails() {
     };
 
     load();
-    const interval = window.setInterval(load, 3000);
     return () => {
       active = false;
-      window.clearInterval(interval);
     };
-  }, [id, jobId]);
+  }, [activeTab, id, jobId, loadDocument, loadTabData]);
+
+  const shouldPoll = useMemo(() => {
+    const documentStatus = (document?.status || '').toUpperCase();
+    const jobStatus = (document?.latest_job?.status || '').toUpperCase();
+    return ACTIVE_DOCUMENT_STATUSES.has(documentStatus) || ACTIVE_JOB_STATUSES.has(jobStatus);
+  }, [document]);
+
+  useEffect(() => {
+    if (!id || !shouldPoll) return;
+
+    const interval = window.setInterval(async () => {
+      if (window.document.visibilityState !== 'visible') return;
+
+      try {
+        await loadDocument(id);
+        await loadTabData(id, activeTab);
+      } catch (loadError) {
+        console.error(loadError);
+      }
+    }, 8000);
+
+    return () => window.clearInterval(interval);
+  }, [activeTab, id, loadDocument, loadTabData, shouldPoll]);
 
   const phases = useMemo(() => {
     const current = document?.latest_job?.stage_key || 'queued';
@@ -349,18 +407,10 @@ export default function DocumentDetails() {
                     if (!document || selectedChunkIds.length === 0) return;
                     try {
                       await api.rerunChunks(document.id, selectedChunkIds, bulkStageKey);
-                      const [chunkData, eventData, artifactData, mergeData, docData] = await Promise.all([
-                        api.getChunks(document.id),
-                        api.getEvents(document.id),
-                        api.getArtifacts(document.id),
-                        api.getMergeValidation(document.id),
-                        api.getDocument(document.id),
+                      await Promise.all([
+                        loadDocument(document.id),
+                        loadChunkTabData(document.id),
                       ]);
-                      setChunks(chunkData);
-                      setEvents(eventData);
-                      setArtifacts(artifactData);
-                      setMergeValidation(mergeData);
-                      setDocument(docData);
                     } catch (error) {
                       console.error(error);
                       window.alert('Failed to rerun selected chunks.');
@@ -416,18 +466,10 @@ export default function DocumentDetails() {
                           if (!document) return;
                           try {
                             await api.rerunChunk(document.id, chunk.id);
-                            const [chunkData, eventData, artifactData, mergeData, docData] = await Promise.all([
-                              api.getChunks(document.id),
-                              api.getEvents(document.id),
-                              api.getArtifacts(document.id),
-                              api.getMergeValidation(document.id),
-                              api.getDocument(document.id),
+                            await Promise.all([
+                              loadDocument(document.id),
+                              loadChunkTabData(document.id),
                             ]);
-                            setChunks(chunkData);
-                            setEvents(eventData);
-                            setArtifacts(artifactData);
-                            setMergeValidation(mergeData);
-                            setDocument(docData);
                           } catch (error) {
                             console.error(error);
                             window.alert('Failed to rerun chunk.');

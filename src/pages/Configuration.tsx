@@ -90,8 +90,10 @@ export default function Configuration() {
     if (!id) return;
     const load = async () => {
       try {
-        const data = await api.getDocument(id);
-        const allDocs = await api.listDocuments({ limit: 200, offset: 0 });
+        const [data, allDocs] = await Promise.all([
+          api.getDocument(id),
+          api.listDocuments({ limit: 200, offset: 0 }),
+        ]);
         setDocument(data);
         setBackendUnavailable(false);
         setDocuments(allDocs.items.filter((item) => item.id !== id).map((item) => ({ id: item.id, filename: item.filename })));

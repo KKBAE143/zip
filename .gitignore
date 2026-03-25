@@ -9,3 +9,11 @@ __pycache__/
 backend/venv/
 .env*
 !.env.example
+
+# Local agent and editor state
+.local/
+.claude/
+.agents/
+
+# Generated backend runtime data
+backend/storage/

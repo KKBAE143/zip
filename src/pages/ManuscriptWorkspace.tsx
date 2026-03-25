@@ -87,7 +87,7 @@ export default function ManuscriptWorkspace() {
     try {
       const [docData, draftData] = await Promise.all([
         api.getDocument(docId),
-        draftApi.getDraft(docId),
+        draftApi.ensureDraft(docId),
       ]);
       setDocument({ filename: docData.filename, status: docData.status });
       setDraft(draftData);

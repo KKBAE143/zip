@@ -8,6 +8,8 @@ import DeleteProjectButton from '../components/DeleteProjectButton';
 import { api, DocumentSummary, isBackendUnavailableError } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 
+const ACTIVE_DOCUMENT_STATUSES = new Set(['QUEUED', 'PROCESSING']);
+
 function formatDate(value: string) {
   return new Date(value).toLocaleString(undefined, {
     month: 'short',
@@ -24,24 +26,36 @@ export default function Dashboard() {
   const [systemHealth, setSystemHealth] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [backendUnavailable, setBackendUnavailable] = useState(false);
+  const [healthLoaded, setHealthLoaded] = useState(false);
+
+  const hasActiveJobs = useMemo(
+    () => documents.some((item) => ACTIVE_DOCUMENT_STATUSES.has((item.status || '').toUpperCase())),
+    [documents],
+  );
 
   useEffect(() => {
     let active = true;
 
     const load = async () => {
       try {
-        const data = await api.listDocuments();
+        const [data, health] = await Promise.all([
+          api.listDocuments(),
+          healthLoaded ? Promise.resolve(systemHealth) : api.getSystemHealth(),
+        ]);
         if (active) {
           setDocuments(data.items);
+          if (!healthLoaded) {
+            setSystemHealth(health);
+            setHealthLoaded(true);
+          }
           setBackendUnavailable(false);
         }
-        const health = await api.getSystemHealth();
-        if (active) setSystemHealth(health);
       } catch (error) {
         if (active && isBackendUnavailableError(error)) {
           setBackendUnavailable(true);
           setDocuments([]);
           setSystemHealth({});
+          setHealthLoaded(false);
         } else {
           console.error('Failed to load dashboard documents', error);
         }
@@ -51,12 +65,33 @@ export default function Dashboard() {
     };
 
     load();
-    const interval = backendUnavailable ? null : window.setInterval(load, 5000);
     return () => {
       active = false;
-      if (interval !== null) window.clearInterval(interval);
     };
-  }, [backendUnavailable]);
+  }, [backendUnavailable, healthLoaded]);
+
+  useEffect(() => {
+    if (backendUnavailable || !hasActiveJobs) return;
+
+    const interval = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      api.listDocuments()
+        .then((data) => {
+          setDocuments(data.items);
+          setBackendUnavailable(false);
+        })
+        .catch((error) => {
+          if (isBackendUnavailableError(error)) {
+            setBackendUnavailable(true);
+            setDocuments([]);
+          } else {
+            console.error('Failed to refresh documents', error);
+          }
+        });
+    }, 10000);
+
+    return () => window.clearInterval(interval);
+  }, [backendUnavailable, hasActiveJobs]);
 
   const refreshDocuments = async () => {
     try {

@@ -183,6 +183,17 @@ export interface AssembleWarning {
   message: string;
 }
 
+export interface DraftStatus {
+  has_draft: boolean;
+  draft_id?: string;
+  status?: string;
+  section_count?: number;
+  pending?: number;
+  reviewed?: number;
+  approved?: number;
+  locked?: number;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
 
@@ -324,7 +335,7 @@ export const api = {
   getDraftSections: (draftId: string) =>
     request<ManuscriptSection[]>(`/api/v1/drafts/${draftId}/sections`),
   getDraftStatus: (documentId: string) =>
-    request<{ has_draft: boolean; draft_id?: string; status?: string; section_count?: number; pending?: number; reviewed?: number; approved?: number; locked?: number }>(`/api/v1/documents/${documentId}/draft/status`),
+    request<DraftStatus>(`/api/v1/documents/${documentId}/draft/status`),
   updateSection: (sectionId: string, content: string, editNote?: string) =>
     request<ManuscriptSection>(`/api/v1/sections/${sectionId}`, {
       method: 'PUT',
@@ -340,6 +351,22 @@ export function absoluteUrl(path: string): string {
 
 export type SectionStatus = 'pending' | 'reviewed' | 'approved' | 'locked';
 export type BreakType = 'chapter' | 'page';
+export type AssemblyModeInput = 'raw_merge' | 'structured' | 'publication_ready' | 'RAW_MERGE' | 'STRUCTURED' | 'PUBLICATION_READY';
+
+function normalizeAssemblyMode(mode: AssemblyModeInput): 'RAW_MERGE' | 'STRUCTURED' | 'PUBLICATION_READY' {
+  switch (mode) {
+    case 'raw_merge':
+    case 'RAW_MERGE':
+      return 'RAW_MERGE';
+    case 'publication_ready':
+    case 'PUBLICATION_READY':
+      return 'PUBLICATION_READY';
+    case 'structured':
+    case 'STRUCTURED':
+    default:
+      return 'STRUCTURED';
+  }
+}
 
 export interface ManuscriptDraft {
   id: string;
@@ -361,21 +388,13 @@ export interface SectionVersion {
 }
 
 export interface ManuscriptSection {
-  id: string;
-  draft_id: string;
   position: number;
   heading?: string | null;
-  title?: string | null;
   content: string;
   status: SectionStatus;
-  review_status?: string | null;
-  section_type?: string | null;
-  section_order?: number;
   is_appendix: boolean;
   break_before?: BreakType | null;
   source_chunk_text?: string | null;
-  current_content?: string | null;
-  current_version_number?: number;
   versions?: SectionVersion[];
 }
 
@@ -410,6 +429,14 @@ export const draftApi = {
   getDraft: (documentId: string) =>
     request<ManuscriptDraft>(`/api/v1/documents/${documentId}/draft`),
 
+  ensureDraft: async (documentId: string, mode: AssemblyModeInput = 'structured') => {
+    const draftStatus = await api.getDraftStatus(documentId);
+    if (!draftStatus.has_draft) {
+      await draftApi.assembleDraft(documentId, mode);
+    }
+    return draftApi.getDraft(documentId);
+  },
+
   getSections: (draftId: string) =>
     request<ManuscriptSection[]>(`/api/v1/drafts/${draftId}/sections`),
 
@@ -437,11 +464,11 @@ export const draftApi = {
       body: JSON.stringify({ direction: 'down' }),
     }),
 
-  assembleDraft: (documentId: string, mode: string) =>
+  assembleDraft: (documentId: string, mode: AssemblyModeInput) =>
     request<{ status: string; draft_id: string }>(`/api/v1/documents/${documentId}/assemble`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode }),
+      body: JSON.stringify({ mode: normalizeAssemblyMode(mode) }),
     }),
 
   reorderSections: (documentId: string, sectionOrder: string[]) =>

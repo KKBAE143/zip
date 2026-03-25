@@ -3,23 +3,32 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
-import Dashboard from './pages/Dashboard';
-import Upload from './pages/Upload';
-import Configuration from './pages/Configuration';
-import Documents from './pages/Documents';
-import DocumentDetails from './pages/DocumentDetails';
-import DocumentPreview from './pages/DocumentPreview';
-import ReviewQueue from './pages/ReviewQueue';
-import ManuscriptWorkspace from './pages/ManuscriptWorkspace';
-import BookPreview from './pages/BookPreview';
-import FinalAssembly from './pages/FinalAssembly';
-import PublishingTools from './pages/PublishingTools';
-import DocumentSelectorPage from './pages/DocumentSelectorPage';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { FileText, LogIn } from 'lucide-react';
+
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Upload = lazy(() => import('./pages/Upload'));
+const Configuration = lazy(() => import('./pages/Configuration'));
+const Documents = lazy(() => import('./pages/Documents'));
+const DocumentDetails = lazy(() => import('./pages/DocumentDetails'));
+const DocumentPreview = lazy(() => import('./pages/DocumentPreview'));
+const ReviewQueue = lazy(() => import('./pages/ReviewQueue'));
+const ManuscriptWorkspace = lazy(() => import('./pages/ManuscriptWorkspace'));
+const BookPreview = lazy(() => import('./pages/BookPreview'));
+const FinalAssembly = lazy(() => import('./pages/FinalAssembly'));
+const PublishingTools = lazy(() => import('./pages/PublishingTools'));
+const DocumentSelectorPage = lazy(() => import('./pages/DocumentSelectorPage'));
+
+function RouteFallback() {
+  return (
+    <main className="flex-1 flex items-center justify-center text-sm text-[#888888]">
+      Loading...
+    </main>
+  );
+}
 
 function AuthGuard({ children }: { children: React.ReactNode }) {
   const { user, loading, signingIn, signIn, error } = useAuth();
@@ -92,24 +101,26 @@ export default function App() {
           <div className="min-h-screen bg-[#F4F2EC] text-[#222222] font-sans flex flex-col md:flex-row p-0 md:p-6 gap-0 md:gap-6">
             <Sidebar />
             <div className="flex-1 flex flex-col h-[calc(100dvh-80px)] md:h-[calc(100vh-48px)] overflow-hidden w-full">
-              <Routes>
-                <Route path="/" element={<Dashboard />} />
-                <Route path="/upload" element={<Upload />} />
-                <Route path="/config/:id" element={<Configuration />} />
-                <Route path="/merge" element={<Navigate to="/assembly" replace />} />
-                <Route path="/documents" element={<Documents />} />
-                <Route path="/documents/:id" element={<DocumentDetails />} />
-                <Route path="/documents/:id/preview" element={<DocumentPreview />} />
-                <Route path="/review" element={<ReviewQueue />} />
-                <Route path="/workspace" element={<DocumentSelectorPage destination="workspace" />} />
-                <Route path="/workspace/:documentId" element={<ManuscriptWorkspace />} />
-                <Route path="/workspace/:documentId/book-preview" element={<BookPreview />} />
-                <Route path="/assembly" element={<DocumentSelectorPage destination="assembly" />} />
-                <Route path="/assembly/:id" element={<FinalAssembly />} />
-                <Route path="/publishing" element={<DocumentSelectorPage destination="publishing" />} />
-                <Route path="/publishing/:id" element={<PublishingTools />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
+              <Suspense fallback={<RouteFallback />}>
+                <Routes>
+                  <Route path="/" element={<Dashboard />} />
+                  <Route path="/upload" element={<Upload />} />
+                  <Route path="/config/:id" element={<Configuration />} />
+                  <Route path="/merge" element={<Navigate to="/assembly" replace />} />
+                  <Route path="/documents" element={<Documents />} />
+                  <Route path="/documents/:id" element={<DocumentDetails />} />
+                  <Route path="/documents/:id/preview" element={<DocumentPreview />} />
+                  <Route path="/review" element={<ReviewQueue />} />
+                  <Route path="/workspace" element={<DocumentSelectorPage destination="workspace" />} />
+                  <Route path="/workspace/:documentId" element={<ManuscriptWorkspace />} />
+                  <Route path="/workspace/:documentId/book-preview" element={<BookPreview />} />
+                  <Route path="/assembly" element={<DocumentSelectorPage destination="assembly" />} />
+                  <Route path="/assembly/:id" element={<FinalAssembly />} />
+                  <Route path="/publishing" element={<DocumentSelectorPage destination="publishing" />} />
+                  <Route path="/publishing/:id" element={<PublishingTools />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </Suspense>
             </div>
           </div>
         </AuthGuard>

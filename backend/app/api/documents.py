@@ -1,13 +1,14 @@
 import json
 import os
 import shutil
+import time
 import uuid
 from pathlib import Path
 from typing import List
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
 from app.core.database import get_db
@@ -27,6 +28,31 @@ from app.schemas.document import (
 from app.services.manuscript_pipeline import build_manifest_summary, build_system_health, inspect_pdf, merge_document_parts, merge_parts_ordered, validate_merge
 
 router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
+
+_SYSTEM_HEALTH_CACHE: dict[str, object] = {"value": None, "expires_at": 0.0}
+_MANIFEST_SUMMARY_CACHE: dict[str, tuple[int, dict | None]] = {}
+
+
+def _cached_manifest_summary(document: Document):
+    if not document.manifest_path:
+        return None
+
+    manifest_path = Path(document.manifest_path)
+    if not manifest_path.exists():
+        return None
+
+    try:
+        mtime_ns = manifest_path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+    cached = _MANIFEST_SUMMARY_CACHE.get(document.manifest_path)
+    if cached and cached[0] == mtime_ns:
+        return cached[1]
+
+    summary = build_manifest_summary(document)
+    _MANIFEST_SUMMARY_CACHE[document.manifest_path] = (mtime_ns, summary)
+    return summary
 
 
 def _build_job_response(job: Job) -> JobStatusResponse:
@@ -67,8 +93,8 @@ def _build_document_response(document: Document) -> DocumentResponse:
         page_count=document.page_count or 0,
         created_at=document.created_at,
         updated_at=document.updated_at,
-        manifest_available=bool(document.manifest_path and Path(document.manifest_path).exists()),
-        merged_docx_available=bool(document.merged_docx_path and Path(document.merged_docx_path).exists()),
+        manifest_available=bool(document.manifest_path),
+        merged_docx_available=bool(document.merged_docx_path),
         latest_job=_build_job_response(latest_job) if latest_job else None,
         part_count=len(document.parts),
     )
@@ -223,7 +249,10 @@ def list_documents(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
 ):
-    query = db.query(Document)
+    query = db.query(Document).options(
+        selectinload(Document.jobs),
+        selectinload(Document.parts),
+    )
     if status and status.upper() != "ALL":
         query = query.filter(Document.status == status.upper())
     if q:
@@ -235,7 +264,11 @@ def list_documents(
 
 @router.get("/{document_id}", response_model=DocumentDetailResponse)
 def get_document(document_id: str, db: Session = Depends(get_db)):
-    document = db.query(Document).filter(Document.id == document_id).first()
+    document = db.query(Document).options(
+        selectinload(Document.jobs),
+        selectinload(Document.parts),
+        selectinload(Document.config),
+    ).filter(Document.id == document_id).first()
     if not document:
         raise HTTPException(status_code=404, detail="Document not found.")
 
@@ -249,7 +282,7 @@ def get_document(document_id: str, db: Session = Depends(get_db)):
         merged_docx_path=document.merged_docx_path,
         config=document.config,
         parts=[_build_part_response(part) for part in document.parts],
-        manifest_summary=build_manifest_summary(document),
+        manifest_summary=_cached_manifest_summary(document),
     )
 
 
@@ -573,7 +606,16 @@ def get_merge_validation(document_id: str, db: Session = Depends(get_db)):
 
 @router.get("/system/health")
 def get_system_health(db: Session = Depends(get_db)):
-    return build_system_health(db)
+    now = time.monotonic()
+    cached_value = _SYSTEM_HEALTH_CACHE.get("value")
+    expires_at = _SYSTEM_HEALTH_CACHE.get("expires_at", 0.0)
+    if cached_value is not None and isinstance(expires_at, float) and now < expires_at:
+        return cached_value
+
+    health = build_system_health(db)
+    _SYSTEM_HEALTH_CACHE["value"] = health
+    _SYSTEM_HEALTH_CACHE["expires_at"] = now + 15.0
+    return health
 
 
 @router.get("/{document_id}/merged/download")

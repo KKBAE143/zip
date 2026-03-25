@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileText, Loader2 } from 'lucide-react';
 
@@ -6,6 +6,8 @@ import Header from '../components/Header';
 import BackendUnavailableNotice from '../components/BackendUnavailableNotice';
 import DeleteProjectButton from '../components/DeleteProjectButton';
 import { api, DocumentSummary, isBackendUnavailableError } from '../lib/api';
+
+const ACTIVE_DOCUMENT_STATUSES = new Set(['QUEUED', 'PROCESSING']);
 
 function formatDate(value: string) {
   return new Date(value).toLocaleString();
@@ -40,12 +42,22 @@ export default function Documents() {
   const pageSize = 20;
   const [total, setTotal] = useState(0);
   const [backendUnavailable, setBackendUnavailable] = useState(false);
+  const deferredQuery = useDeferredValue(query.trim());
+
+  const hasActiveJobs = useMemo(
+    () => documents.some((item) => ACTIVE_DOCUMENT_STATUSES.has((item.status || '').toUpperCase())),
+    [documents],
+  );
+
+  useEffect(() => {
+    setPage(0);
+  }, [statusFilter, deferredQuery]);
 
   useEffect(() => {
     let active = true;
     const load = async () => {
       try {
-        const data = await api.listDocuments({ status: statusFilter, q: query, offset: page * pageSize, limit: pageSize });
+        const data = await api.listDocuments({ status: statusFilter, q: deferredQuery, offset: page * pageSize, limit: pageSize });
         if (active) {
           setDocuments(data.items);
           setTotal(data.total);
@@ -64,16 +76,24 @@ export default function Documents() {
       }
     };
     load();
-    const interval = backendUnavailable ? null : window.setInterval(load, 5000);
+
+    const shouldPoll = !backendUnavailable && !deferredQuery && hasActiveJobs;
+    const interval = shouldPoll
+      ? window.setInterval(() => {
+          if (document.visibilityState !== 'visible') return;
+          load();
+        }, 10000)
+      : null;
+
     return () => {
       active = false;
       if (interval !== null) window.clearInterval(interval);
     };
-  }, [backendUnavailable, statusFilter, query, page]);
+  }, [backendUnavailable, deferredQuery, hasActiveJobs, page, statusFilter]);
 
   const refreshDocuments = async () => {
     try {
-      const data = await api.listDocuments({ status: statusFilter, q: query, offset: page * pageSize, limit: pageSize });
+      const data = await api.listDocuments({ status: statusFilter, q: deferredQuery, offset: page * pageSize, limit: pageSize });
       setDocuments(data.items);
       setTotal(data.total);
       setBackendUnavailable(false);
