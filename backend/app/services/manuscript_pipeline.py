@@ -242,7 +242,10 @@ def run_pipeline(document_id: str, job_id: str, db: Session) -> Dict[str, Any]:
         chapter_boundary_pages = {b.page for b in boundaries}
         chapter_groups = group_chapters_into_chunks(boundaries, start_page, end_page, config.pages_per_docx)
         split_points = [grp[0] for grp in chapter_groups[1:]]
-        adjusted_splits = check_table_safety(pdf, split_points, chapter_boundary_pages)
+        intra_splits = [sp for sp in split_points if sp not in chapter_boundary_pages]
+        adjusted_intra = check_table_safety(pdf, intra_splits, chapter_boundary_pages)
+        intra_map = dict(zip(intra_splits, adjusted_intra))
+        adjusted_splits = [intra_map.get(sp, sp) for sp in split_points]
         if len(adjusted_splits) == len(chapter_groups) - 1:
             rebuilt = []
             for i, (cs, ce, ct) in enumerate(chapter_groups):

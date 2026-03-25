@@ -6,6 +6,7 @@ Create Date: 2026-03-25 00:25:31.978900
 """
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy.engine.reflection import Inspector
 
 
 
@@ -18,15 +19,11 @@ depends_on = None
 
 def upgrade() -> None:
     bind = op.get_bind()
+    inspector = Inspector.from_engine(bind)
 
-    def _col_exists(table, col):
-        result = bind.execute(sa.text(
-            "SELECT column_name FROM information_schema.columns WHERE table_name=:t AND column_name=:c"
-        ), {"t": table, "c": col})
-        return result.fetchone() is not None
-
-    if not _col_exists('chunks', 'chapter_title'):
-        op.add_column('chunks', sa.Column('chapter_title', sa.String(), nullable=True))
+    existing = {col["name"] for col in inspector.get_columns("chunks")}
+    if "chapter_title" not in existing:
+        op.add_column("chunks", sa.Column("chapter_title", sa.String(), nullable=True))
 
 
 def downgrade() -> None:
