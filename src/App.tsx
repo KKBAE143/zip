@@ -9,7 +9,6 @@ import Sidebar from './components/Sidebar';
 import Dashboard from './pages/Dashboard';
 import Upload from './pages/Upload';
 import Configuration from './pages/Configuration';
-import MergeAssistant from './pages/MergeAssistant';
 import Documents from './pages/Documents';
 import DocumentDetails from './pages/DocumentDetails';
 import DocumentPreview from './pages/DocumentPreview';
@@ -97,7 +96,7 @@ export default function App() {
                 <Route path="/" element={<Dashboard />} />
                 <Route path="/upload" element={<Upload />} />
                 <Route path="/config/:id" element={<Configuration />} />
-                <Route path="/merge" element={<MergeAssistant />} />
+                <Route path="/merge" element={<Navigate to="/assembly" replace />} />
                 <Route path="/documents" element={<Documents />} />
                 <Route path="/documents/:id" element={<DocumentDetails />} />
                 <Route path="/documents/:id/preview" element={<DocumentPreview />} />

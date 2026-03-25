@@ -24,7 +24,7 @@ from app.schemas.document import (
     MergeRequest,
     MergeResponse,
 )
-from app.services.manuscript_pipeline import build_manifest_summary, build_system_health, inspect_pdf, merge_document_parts, validate_merge
+from app.services.manuscript_pipeline import build_manifest_summary, build_system_health, inspect_pdf, merge_document_parts, merge_parts_ordered, validate_merge
 
 router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
 
@@ -471,6 +471,36 @@ def merge_document(document_id: str, merge_request: MergeRequest, db: Session = 
         db.commit()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to merge document: {exc}") from exc
+
+    return MergeResponse(
+        status="success",
+        filename=merged_path.name,
+        download_url=f"/api/v1/documents/{document_id}/merged/download",
+    )
+
+
+@router.post("/{document_id}/merge-parts", response_model=MergeResponse)
+def merge_parts_endpoint(document_id: str, body: MergeRequest, db: Session = Depends(get_db)):
+    document = db.query(Document).filter(Document.id == document_id).first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    part_map = {p.id: p for p in document.parts}
+    part_ids = list(body.part_ids or [])
+    if part_ids:
+        ordered = [part_map[pid] for pid in part_ids if pid in part_map]
+    else:
+        ordered = sorted(document.parts, key=lambda p: p.part_number)
+
+    if not ordered:
+        raise HTTPException(status_code=400, detail="No valid parts to merge.")
+
+    try:
+        merged_path = merge_parts_ordered(document, ordered)
+        document.merged_docx_path = str(merged_path)
+        db.commit()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Merge failed: {exc}") from exc
 
     return MergeResponse(
         status="success",

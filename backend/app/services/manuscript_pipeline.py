@@ -488,6 +488,22 @@ def merge_document_parts(document: Document, parts: list[ExportPart]) -> Path:
     return merged_path
 
 
+def merge_parts_ordered(document: Document, parts: list[ExportPart]) -> Path:
+    """Merge ExportPart DOCX files in caller-supplied order, preserving formatting."""
+    if not parts:
+        raise ValueError("No parts provided to merge")
+
+    master = DocxDocument(parts[0].local_docx_path)
+    composer = Composer(master)
+    for part in parts[1:]:
+        composer.append(DocxDocument(part.local_docx_path))
+
+    merge_dir = get_merge_dir(document.id)
+    merged_path = merge_dir / f"{Path(document.filename).stem}_merged.docx"
+    composer.save(str(merged_path))
+    return merged_path
+
+
 def validate_merge(document: Document, parts: list[ExportPart], chunks: list[Chunk]) -> Dict[str, Any]:
     missing_chunks = [chunk.chunk_index for chunk in chunks if chunk.status != ChunkStatus.completed]
     missing_parts = [chunk.chunk_index for chunk in chunks if chunk.status == ChunkStatus.completed and not chunk.output_part_path]

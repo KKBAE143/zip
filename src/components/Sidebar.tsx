@@ -7,7 +7,6 @@ import {
   LogOut,
   Layers,
   FileUp,
-  Download,
   BookOpen,
   ClipboardCheck,
   Library,
@@ -34,7 +33,6 @@ export default function Sidebar() {
     { icon: LayoutGrid, path: '/', label: 'Dashboard', end: true },
     { icon: FileUp, path: '/upload', label: 'Upload', end: true },
     { icon: FileText, path: '/documents', label: 'Documents', end: false },
-    { icon: Download, path: '/merge', label: 'Merge', end: true },
     { icon: ClipboardCheck, path: '/review', label: 'Review Queue', end: true },
   ];
 

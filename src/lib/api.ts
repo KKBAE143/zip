@@ -253,6 +253,12 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ part_ids: partIds ?? null }),
     }),
+  mergeParts: (id: string, orderedPartIds: string[]) =>
+    request<{ status: string; filename: string; download_url: string }>(`/api/v1/documents/${id}/merge-parts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ part_ids: orderedPartIds }),
+    }),
   deleteDocument: (id: string) =>
     request<{ status: string; message: string }>(`/api/v1/documents/${id}`, {
       method: 'DELETE',
